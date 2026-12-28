@@ -29,6 +29,16 @@ int rt_linked_modules(RtModule *out, int max);
 // rt_dispatch_init; the registry is fixed afterwards.
 void rt_register_host(uint64_t addr, GuestFn fn);
 
+// A plugin's replacement for the lifted function that starts at addr. It catches indirect calls only (function
+// pointers, vtables, PLT stubs): lifted code calls other functions of its module directly. Before rt_dispatch_init it
+// is recorded and applied there; afterwards it takes effect at once. 1 on success, 0 when addr is not a function start.
+int rt_dispatch_override(uint64_t addr, GuestFn fn);
+GuestFn rt_dispatch_original(uint64_t addr);   // the lifted function an override replaced, NULL if none
+int rt_dispatch_ovr_mark(void);                // how many overrides there are; a plugin that declines rolls back to it
+void rt_dispatch_ovr_rollback(int mark);
+int rt_dispatch_each_fn(const char *module, void (*cb)(const char *mod, uint64_t addr, int hooked, void *user),
+                        void *user);           // every lifted function start of module (NULL: all); the count
+
 // Build the table from the modules (kept by pointer; they must outlive the process). Call it once, before any guest
 // thread starts: thread creation publishes the table to the threads. Fatal on a malformed table:
 // unsorted or duplicate starts, a start outside its module, overlapping modules, host code spread over 4 GiB.

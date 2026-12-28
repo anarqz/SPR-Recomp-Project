@@ -110,6 +110,14 @@ struct RtThread {
 static PlatMutex G = PLAT_MUTEX_INIT;
 static struct { int type; void *obj; } g_h[MAX_H];
 static _Thread_local RtThread *tcur;
+// The current thread, read again: a compiler may keep the address of a thread-local variable in a register across a
+// fiber switch, and a suspended fiber may resume on another host thread.
+static __attribute__((noinline)) RtThread *tcur_get(void) {
+    __asm__ volatile("" ::: "memory");
+    RtThread *t = tcur;
+    __asm__ volatile("" : "+r"(t) :: "memory");
+    return t;
+}
 _Static_assert(offsetof(RtThread, preempt) == 0, "host.h kern_preempt_pending reads the first int");
 _Static_assert(offsetof(RtThread, host_depth) == sizeof(int), "host.h kern_host_depth reads the second int");
 static RtThread *g_all, *g_wait, *g_main;
@@ -2238,11 +2246,11 @@ static Fiber *fiber_find(uint64_t addr) {
     return f;
 }
 
-static void fiber_switch_to(RtThread *t, const Cpu *from, Fiber *to);
+static __attribute__((noinline)) void fiber_switch_to(RtThread *t, const Cpu *from, Fiber *to);
 
 // After a host fiber switch: release the context left behind, and finish an ExitThread issued on a fiber.
 static void fiber_resumed(void) {
-    RtThread *t = tcur;
+    RtThread *t = tcur_get();
     rt_fpcr_sync(t->cur);   // the host fiber resumes with its own MXCSR (platform.h fibers switch it)
     if (t->leaving) {
         __atomic_store_n(&t->leaving->running, 0, __ATOMIC_RELEASE);
@@ -2255,18 +2263,18 @@ static void fiber_main(void *p) {
     Fiber *f = p;
     fiber_resumed();
     Cpu *c = f->cpu;
-    tcur->host_depth = 0;   // a new fiber starts at the top level; each context restores its own depth on resume
+    tcur_get()->host_depth = 0;   // a new fiber starts at the top level; each context restores its own depth on resume
     uint64_t next = rt_call(c, f->func, 1, f->arg);
     f->state = F_DONE;
     Fiber *n = NULL;
     if (next && !(n = fiber_find(next)))
         rt_fatal("fiber %#llx returned %#llx, which is not an initialized fiber", (unsigned long long)f->addr,
                  (unsigned long long)next);
-    fiber_switch_to(tcur, c, n);   // NULL: back to the thread's own context
+    fiber_switch_to(tcur_get(), c, n);   // NULL: back to the thread's own context
     rt_fatal("fiber %#llx resumed after it finished", (unsigned long long)f->addr);
 }
 
-static void fiber_switch_to(RtThread *t, const Cpu *from, Fiber *to) {
+static __attribute__((noinline)) void fiber_switch_to(RtThread *t, const Cpu *from, Fiber *to) {
     if (!t->base_fiber) {
         t->base_fiber = plat_fiber_self();
         if (!t->base_fiber) rt_fatal("kernel: cannot make the thread a fiber");
@@ -2293,7 +2301,7 @@ static void fiber_switch_to(RtThread *t, const Cpu *from, Fiber *to) {
     t->cur = dst;
     int depth = t->host_depth;
     plat_fiber_switch(to ? to->host : t->base_fiber);
-    t->host_depth = depth;
+    tcur_get()->host_depth = depth;   // on the thread that resumed
     fiber_resumed();
 }
 
@@ -2349,7 +2357,7 @@ void kern_fiber_finalize(Cpu *c) {
 
 // SwitchToFiber(x0 FiberType*)
 void kern_fiber_switch(Cpu *c) {
-    RtThread *t = tcur;
+    RtThread *t = tcur_get();
     if (!t) rt_fatal("SwitchToFiber on a host thread");
     Fiber *to = fiber_find(c->x[0]);
     if (!to) rt_fatal("SwitchToFiber(%#llx): not an initialized fiber", (unsigned long long)c->x[0]);
@@ -2357,9 +2365,18 @@ void kern_fiber_switch(Cpu *c) {
     fiber_switch_to(t, c, to);
 }
 
+// For a plugin whose guest call blocks: the current fiber suspends and its thread goes on in its own context. 1 once
+// back on the fiber (at once when there is none), 0 when c is not the calling thread's Cpu.
+int kern_fiber_to_thread(Cpu *c) {
+    RtThread *t = tcur_get();
+    if (!t || t->cur != c) return 0;
+    if (t->fiber) fiber_switch_to(t, c, NULL);
+    return 1;
+}
+
 // GetCurrentFiber() -> x0, NULL on the thread's own context
 void kern_fiber_current(Cpu *c) {
-    RtThread *t = tcur;
+    RtThread *t = tcur_get();
     c->x[0] = t && t->fiber ? t->fiber->addr : 0;
 }
 

@@ -16,6 +16,9 @@ typedef enum {
     UI_MENU_TITLE = UI_MENU_FIRST,
     UI_MENU_TAB_SCREEN, UI_MENU_TAB_GAME, UI_MENU_TAB_SOUND, UI_MENU_TAB_CONTROLS, UI_MENU_TAB_MENU,
     UI_MENU_TAB_ADVANCED,
+    // the Mods tab and the plugins' pages (plugin/ui_mods.cpp), with the on-screen keyboard of their text fields
+    UI_MENU_TAB_MODS, UI_MODS_BACK, UI_MODS_CLOSE, UI_MODS_NONE, UI_MODS_HOWTO, UI_MODS_LOADED, UI_MODS_NOT_LOADED,
+    UI_MODS_OPTIONS, UI_OSK_ENTER, UI_OSK_EMPTY, UI_OSK_SPACE, UI_OSK_SYMBOLS, UI_OSK_BACKSPACE, UI_OSK_CLEAR,
     UI_MENU_CONTINUE, UI_MENU_QUIT,
     UI_MENU_ON, UI_MENU_OFF, UI_MENU_AUTO, UI_MENU_DEFAULT_MARK,      // "default" beside the default value
     UI_MENU_AFTER_RESTART,    // note on a setting that is read at start
@@ -217,3 +220,4 @@ const char *ui_text_lang(const char *switch_code);
 // Menu text: ui_text_in(menu language, id). The menu language is TOTK_MENU_LANG ("en" / "ru" / "ko"); unset, the
 // system UI language when it is Russian or Korean, else English. Follows a live change of the setting.
 const char *menu_text(UiTextId id);
+const char *menu_lang(void);   // that language's code

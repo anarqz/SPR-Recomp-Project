@@ -9,6 +9,14 @@ const char *cfg_get(const char *name);
 // Reads totk.ini once, from mem_init after the address space is claimed and before any setting is read. Logs the file, its key count, unknown keys and environment overrides.
 void cfg_init(void);
 
+// Several copies of the game at once: --instance N or SPR_INSTANCE (1, the default, to CFG_MAX_INSTANCE). Each further one
+// has its own dkb-N.ini, profile-N (save data), logs/spr-N.log and pipeline and shader records (instance-N).
+// cfg_set_instance comes before mem_init, which reads the settings file.
+enum { CFG_MAX_INSTANCE = 16 };
+void cfg_set_instance(int n);
+int cfg_instance(void);
+int cfg_parse_instance(const char *s);   // the whole text as an instance number; 0 when it is none
+
 // Replaces the loaded keys with those of the file at path (tests). 1 when the file was read, 0 when missing.
 // Not thread-safe: nothing else may call cfg_get meanwhile.
 int cfg_load(const char *path);

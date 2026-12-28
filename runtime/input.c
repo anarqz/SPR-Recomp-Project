@@ -28,6 +28,7 @@
 #include "ui/menu.h"
 #include "vk.h"
 #include "platform/platform.h"
+#include "plugin/plugin.h"
 #include "switch2.h"
 
 enum { STICK_MAX = 32767, STICK_DIR = 16384, TRIGGER_ON = 16384, RESCAN_MS = 1000 };
@@ -893,7 +894,7 @@ int input_mouse_direct_recent(void) {
 
 int input_cursor_allowed(void) {
     if (input_raiders_available())
-        return g_block != 1 && g_menu != 1 && input_raiders_owns_cursor();
+        return g_block != 1 && g_menu != 1 && !menu_is_open() && input_raiders_owns_cursor();
     const char *in = cfg_get("TOTK_INPUT");
     return g_block != 1 && g_menu != 1 && mouse_sens_get() > 0 && !(in && !strcmp(in, "none"));
 }
@@ -944,7 +945,8 @@ static int32_t stick_scaled(int32_t v, float k) {
 
 void input_poll(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx, int32_t *ry) {
     // The menu combo can close the menu inside poll_merged, which hides that poll's buttons.
-    int text_open = g_block == 1, menu_open = g_menu == 1;
+    // menu_is_open is also 1 while a plugin's page or question takes the input over the running game.
+    int text_open = g_block == 1, menu_open = g_menu == 1 || menu_is_open();
     poll_merged(buttons, lx, ly, rx, ry);
     int text = text_open || blocked(&g_block, *buttons), menu = menu_open || blocked(&g_menu, *buttons);
     if (text || menu) {
@@ -953,6 +955,11 @@ void input_poll(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx, int32_
     float k[2];
     input_camera_sens(k);
     *rx = stick_scaled(*rx, k[0]), *ry = stick_scaled(*ry, k[1]);
+    if (!text && !menu) {
+        int32_t sticks[4] = {*lx, *ly, *rx, *ry};
+        plugins_input_filter(0, buttons, sticks);
+        *lx = sticks[0], *ly = sticks[1], *rx = sticks[2], *ry = sticks[3];
+    }
     input_raiders_buttons(*buttons);
 }
 

@@ -321,8 +321,9 @@ static void mark_used(int observers, const char *name) {
         if (!strcmp(hostfn_table_name(observers, i), name)) (observers ? obs_used : ovr_used)[i] = 1;
 }
 
-// Order (MNG loader.c:216-224): observer (JUMP_SLOT only), override by name, own definition, other modules in load
-// order, weak -> 0, strong -> named fatal stub. Overrides also replace a module's own symbols.
+// Order (MNG loader.c:216-224): a plugin's override, observer (JUMP_SLOT only), override by name, own definition, other
+// modules in load order, weak -> 0, strong -> named fatal stub. Overrides also replace a module's own symbols, and keep
+// the guest definition they replace so a plugin can still call it.
 static Res resolve(Mod *m, uint32_t si, int jump) {
     Res *cache = jump ? &m->res_jump[si] : &m->res_plain[si];
     if (cache->kind != RES_UNSET) return *cache;
@@ -330,11 +331,14 @@ static Res resolve(Mod *m, uint32_t si, int jump) {
     uint64_t guest = sym_defined(m, si) ? m->pub.base + m->syms[si].value : find_symbol(name, NULL);
     GuestFn f;
     Res r;
-    if (jump && (f = hostfn_observer(name))) {
+    if ((f = hostfn_override_added(name))) {
+        r = (Res){guest ? hostfn_register_observer(name, f, guest) : hostfn_register(name, f), RES_OVERRIDE};
+        mark_used(0, name);
+    } else if (jump && (f = hostfn_observer(name))) {
         r = (Res){hostfn_register_observer(name, f, guest), RES_OBSERVER};
         mark_used(1, name);
     } else if ((f = hostfn_override(name))) {
-        r = (Res){hostfn_register(name, f), RES_OVERRIDE};
+        r = (Res){guest ? hostfn_register_observer(name, f, guest) : hostfn_register(name, f), RES_OVERRIDE};
         mark_used(0, name);
     } else if (guest) {
         r = (Res){guest, RES_GUEST};
@@ -551,6 +555,23 @@ uint64_t ldr_plt_stub(const char *module, const char *name) {
         if (lo < m->nplt && m->plt_slot[2 * lo] == slot) return m->plt_slot[2 * lo + 1];
     }
     return 0;
+}
+
+int ldr_each_export(const char *module, void (*cb)(const char *mod, const char *name, uint64_t addr, void *user),
+                    void *user) {
+    if (!cb) return 0;
+    int total = 0;
+    for (int i = 0; i < nmods; i++) {
+        const Mod *m = &mods[i];
+        if (module && strcmp(m->pub.name, module)) continue;
+        for (uint32_t s = 1; s < m->nsyms; s++) {
+            const char *name = sym_name(m, s);
+            if (!sym_defined(m, s) || !*name) continue;
+            cb(m->pub.name, name, m->pub.base + m->syms[s].value, user);
+            total++;
+        }
+    }
+    return total;
 }
 
 // ---- --probe-loader

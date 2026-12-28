@@ -388,11 +388,15 @@ int plat_stderr_path(char *out, size_t cap);
 // ---- desktop: the in-game menu's "Copy system info" and "Open log folder"
 int plat_clipboard_set(const char *utf8);                 // replaces the clipboard's text; 1 on success
 int plat_open_folder(const char *path);                   // shows the folder in the file manager; 1 on success
+int plat_open_url(const char *url);                       // http(s) in the browser; 1 launched, 0 refused or failed
 
-// ---- dynamic libraries: a library some machines lack (a GPU vendor's), loaded at run time. A bare name is searched
-// in the system directories only. NULL when missing.
+// ---- dynamic libraries: a library some machines lack (a GPU vendor's) or a plugin, loaded at run time. A bare name is
+// searched in the system directories only; with a path, the libraries it needs are also looked for beside it. NULL when
+// missing.
 void *plat_lib_open(const char *name);
+void plat_lib_error(char *out, size_t cap);              // why the plat_lib_open just before on this thread gave NULL
 void *plat_lib_sym(void *lib, const char *name);
+void plat_lib_close(void *lib);
 
 // ---- machine load for the performance overlay (perfmon.c's sampling thread; each call can take milliseconds). A number
 // the system does not give is -1.

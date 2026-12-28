@@ -25,6 +25,7 @@
 #include "input.h"
 #include "nvn_api.h"
 #include "platform/platform.h"
+#include "plugin/plugin.h"
 
 #define VSYNC_NS 1000000000ull
 #define VSYNC_HZ 60
@@ -86,6 +87,7 @@ void gfx_exit_release(void) {
 // and vk_present_drain waits for that thread. So the exit runs on its own thread and gfx_window_closed returns at once.
 static void exit_main(void *arg) {
     (void)arg;
+    plugins_exit();
     fs_save_flush();
     gfx_backend()->save();
     prof_write();   // plat_exit runs no atexit handlers
@@ -99,6 +101,7 @@ void gfx_window_closed(void) {
     rt_log("gfx: window closed; exiting");
     if (!plat_thread_spawn(exit_main, NULL, "exit", 0)) {
         // No thread to run the full exit on: save and end the process inline, as before the release step existed.
+        plugins_exit();
         fs_save_flush();
         gfx_backend()->save();
         prof_write();

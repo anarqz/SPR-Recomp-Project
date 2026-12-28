@@ -21,6 +21,7 @@
 #include "kernel.h"
 #include "nvn_api.h"
 #include "platform/platform.h"
+#include "plugin/plugin.h"
 
 #define SYM_INIT_START "_ZN2nn4init5StartEmmPFvvES2_S2_"
 // main: return addresses of nnMain's SetFocusHandlingMode call (1.1.1 and 1.2.1 from this port's analysis of main;
@@ -325,6 +326,7 @@ void rt_frame_presented(const tex_t *t, uint64_t n) {
     if (rt_trace & RT_TRACE_HOSTCALL) hostfn_report();   // which host functions the run leaned on
     fflush(stdout);
     fflush(stderr);
+    plugins_exit();
     fs_save_flush();
     gfx_backend()->save();   // the pipeline cache and keys; nothing on a back end without a device
     input_script_report();
@@ -418,6 +420,7 @@ static void boot_main(void *arg) {
     plat_thread_spawn(slow_watch_main, NULL, "slowwd", 0);
     PlatThread *warm = plat_thread_new(prewarm_main, NULL, "prewarm");
     ov_system_preload();
+    plugins_load();        // plugin/plugin.c: symbol overrides must exist before the relocation
     ldr_load(rt_config()->exefs);
     rt_patches_init();
     dkb_camera_init();
@@ -426,10 +429,12 @@ static void boot_main(void *arg) {
     raiders_3d_init();     // raiders_3d.c, TOTK_RAIDERS_3D
     frame_step_init();
     res_init();
+    plugins_game_loaded();
     cb_addr[0] = hostfn_register("<rtld loader_ready>", cb_loader_ready);
     cb_addr[1] = hostfn_register("<rtld module_inits>", cb_module_inits);
     cb_addr[2] = hostfn_register("<rtld module_finis>", cb_module_finis);
     hostfn_seal();
+    plugins_started();
     uint64_t held = plat_now_ms();
     // The prewarm runs on its own thread; present the pipeline loading screen while it works, so its pipelines do not
     // turn into hitches in the first frames of play. With nothing recorded to prepare it returns before any frame.

@@ -18,6 +18,7 @@
 #include "nvn_geometry_control.h"
 #include "nvn_tex.h"
 #include "platform/platform.h"
+#include "plugin/plugin.h"
 
 // ---------- Descriptor pools
 // NVNboolean nvnTexturePoolInitialize(NVNtexturePool *tp, const NVNmemoryPool *p, ptrdiff_t offset, int n)
@@ -802,6 +803,7 @@ NVN_API(nvnQueuePresentTexture) {
     win_t *o = arg_p(c, 1);
     int idx = (int)arg_x(c, 2);
     movie_tick(c);   // ov_movie.c: hand over decoded movie frames that are due; needs the core, so before the wait
+    if (o->magic == NVN_WIN_MAGIC) plugins_guest_frame(c, o->presents + 1);   // may call guest functions: the same
     NVN_BLOCKING();
     if (o->magic != NVN_WIN_MAGIC || idx < 0 || idx >= o->ntex || idx >= 4 || !o->tex[idx])
         rt_fatal("nvn: QueuePresentTexture of image %d on window %p", idx, (void *)o);

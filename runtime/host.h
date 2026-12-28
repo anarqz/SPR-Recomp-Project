@@ -124,6 +124,12 @@ GuestFn hostfn_override(const char *name);                 // NULL if none
 GuestFn hostfn_observer(const char *name);                 // NULL if none
 void hostfn_add_override(const char *name, GuestFn fn);    // an override outside the linker table (probes); before
                                                            // ldr_load
+GuestFn hostfn_override_added(const char *name);           // the newest override added that way, NULL if none
+GuestFn hostfn_stock(const char *name);                    // the linker tables' entry (override, else observer) alone
+int hostfn_added_mark(void);                               // how many were added, for hostfn_added_rollback: a plugin
+void hostfn_added_rollback(int mark);                      // that declines takes its overrides back. Frees their names
+int hostfn_has_original(uint64_t addr);                    // the function registered at addr replaced a guest
+                                                           // definition, which rt_original can call
 const char *hostfn_name(uint64_t addr);                    // name registered at a synthetic address, NULL if none
 void hostfn_seal(void);                                    // build the dispatch table (rt_dispatch_init over every
                                                            // linked module); idempotent; registration ends here
@@ -191,6 +197,8 @@ int ldr_count(void);
 const RtLoaded *ldr_module(int i);                         // order: main, subsdk0, sdk
 uint64_t ldr_symbol(const char *name);                     // exported definition, 0 if none
 uint64_t ldr_plt_stub(const char *module, const char *name); // PLT stub whose GOT slot holds name, 0 if none
+int ldr_each_export(const char *module, void (*cb)(const char *mod, const char *name, uint64_t addr, void *user),
+                    void *user);                           // every named definition of module (NULL: all); the count
 const char *ldr_describe(uint64_t a, char *buf, int n);    // "main+0x1234 (symbol+0x10)", "host <name>", or the address
 // DKB_HDR_TRACE=1 (ov_gfx.c): hdr_trace_on is the setting. hdr_trace_hit counts a call of the named HDR/colour-space
 // API and, for the first 20 and then every 600th, logs "hdr-trace: <name> #<count> from <caller>" and returns 1 so the
@@ -232,6 +240,7 @@ void kern_run_on_guest_main(void (*fn)(Cpu *c));           // start the guest ma
 int kern_core_away(void);                                  // give the virtual core up around a blocking host wait
 void kern_core_back(int *away);
 void kern_checkpoint(void);                                // preemption point, at every SVC and indirect call
+int kern_fiber_to_thread(Cpu *c);                          // plugins: suspend the current fiber, back to its thread
 // A preempt request is pending for the thread (Cpu.thread): its RtThread starts with the flag (kernel.c).
 static inline int kern_preempt_pending(const void *thread) { return __atomic_load_n((const int *)thread, __ATOMIC_RELAXED); }
 // Set once before guest threads start (TOTK_CORE_DIAG, TOTK_ASYNC_PREEMPT): host calls (hostfn.c) and SVCs (svc.c) count their depth in

@@ -160,6 +160,25 @@ static void cache_path_init(void) {
     char *cut = plat_last_sep(exe);
     if (!cut) return;
     *cut = 0;
+    if (cfg_instance() > 1) {
+        // Two running copies must not write the same records. They all live beside the pipeline cache, so a further
+        // instance gets a folder, which starts with what the first instance has recorded.
+        char dir[PLAT_PATH_MAX * 2 + 24], from[PLAT_PATH_MAX * 2 + 64], to[PLAT_PATH_MAX * 2 + 64];
+        snprintf(dir, sizeof dir, "%s/instance-%d", exe, cfg_instance());
+        plat_file_mkdir_p(dir);
+        static const char *const files[] = {"pipeline-cache.bin", "pipeline-keys.bin", "shader-answers.bin",
+                                            "shader-programs.bin", "shader-prepared.bin"};
+        for (size_t i = 0; i < sizeof files / sizeof *files; i++) {
+            snprintf(from, sizeof from, "%s/%s", exe, files[i]);
+            snprintf(to, sizeof to, "%s/%s", dir, files[i]);
+            uint64_t size = 0;
+            uint8_t *data = plat_file_exists(to) || !plat_file_exists(from) ? NULL : plat_file_read(from, &size);
+            if (data) plat_file_write_atomic(to, data, size);
+            free(data);
+        }
+        snprintf(P.cache_path, sizeof P.cache_path, "%s/pipeline-cache.bin", dir);
+        return;
+    }
     snprintf(P.cache_path, sizeof P.cache_path, "%s/pipeline-cache.bin", exe);
 }
 

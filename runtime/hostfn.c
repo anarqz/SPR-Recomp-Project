@@ -12,7 +12,6 @@
 #include "host.h"
 
 #define MAX_HOSTFN 4096   // dispatch.c holds HOST_CAP / 2 host functions
-#define MAX_ADDED 64
 
 #ifdef _WIN32
 // PE/COFF: the linker sorts .ovr$a < .ovr$m (entries, host.h) < .ovr$z by the text after '$'.
@@ -51,8 +50,8 @@ typedef struct {
 } Slot;
 static Slot slots[MAX_HOSTFN];
 static int nslots;
-static RtHostEntry added[MAX_ADDED];
-static int nadded;
+static RtHostEntry *added;
+static int nadded, cap_added;
 static int sealed;
 
 static GuestFn table_find(const RtHostEntry *start, const RtHostEntry *stop, const char *name) {
@@ -62,10 +61,21 @@ static GuestFn table_find(const RtHostEntry *start, const RtHostEntry *stop, con
     return NULL;
 }
 
-GuestFn hostfn_override(const char *name) {
-    for (int i = 0; i < nadded; i++)
+// The newest added override (a plugin's) wins; NULL when nothing added one for name.
+GuestFn hostfn_override_added(const char *name) {
+    for (int i = nadded - 1; i >= 0; i--)
         if (!strcmp(added[i].name, name)) return added[i].fn;
-    return table_find(ovr_start, ovr_stop, name);
+    return NULL;
+}
+
+GuestFn hostfn_override(const char *name) {
+    GuestFn f = hostfn_override_added(name);
+    return f ? f : table_find(ovr_start, ovr_stop, name);
+}
+
+GuestFn hostfn_stock(const char *name) {
+    GuestFn f = table_find(ovr_start, ovr_stop, name);
+    return f ? f : table_find(obs_start, obs_stop, name);
 }
 
 GuestFn hostfn_observer(const char *name) { return table_find(obs_start, obs_stop, name); }
@@ -89,8 +99,26 @@ const char *hostfn_table_name(int observers, int i) {
 
 void hostfn_add_override(const char *name, GuestFn fn) {
     if (ldr_count()) rt_fatal("hostfn_add_override(%s) after ldr_load", name);
-    if (nadded == MAX_ADDED) rt_fatal("hostfn_add_override: more than %d", MAX_ADDED);
+    if (nadded == cap_added) {
+        cap_added = cap_added ? cap_added * 2 : 64;
+        RtHostEntry *more = realloc(added, (size_t)cap_added * sizeof *more);
+        if (!more) rt_fatal("hostfn_add_override: out of memory");
+        added = more;
+    }
     added[nadded++] = (RtHostEntry){name, fn};
+}
+
+int hostfn_added_mark(void) { return nadded; }
+
+void hostfn_added_rollback(int mark) {
+    if (mark < 0 || mark > nadded) return;
+    for (int i = mark; i < nadded; i++) free((void *)added[i].name);
+    nadded = mark;
+}
+
+int hostfn_has_original(uint64_t addr) {
+    uint64_t i = (addr - RT_HOSTFN_BASE) >> 4;
+    return !(addr & 15) && i < (uint64_t)nslots && slots[i].original != 0;
 }
 
 static void hostfn_entry(Cpu *c);
@@ -138,6 +166,9 @@ __attribute__((noinline)) static void hostfn_tracked(Cpu *c, GuestFn fn) {
     int *d = kern_host_depth(t);
     __atomic_store_n(d, *d + 1, __ATOMIC_RELAXED);
     fn(c);
+    t = c->thread;   // a plugin's fn may switch fibers and resume on another guest thread
+    if (!t) return;
+    d = kern_host_depth(t);
     int n = *d - 1;
     __atomic_store_n(d, n, __ATOMIC_RELAXED);
     if (!n && kern_preempt_pending(t)) kern_host_left(t);

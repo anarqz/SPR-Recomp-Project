@@ -1508,6 +1508,22 @@ int plat_launch(const char *const *argv, const char *dir, const char *name, cons
 
 // ---- dynamic libraries
 
+int plat_open_url(const char *url) {
+    if (!url || (strncmp(url, "http://", 7) && strncmp(url, "https://", 8))) return 0;
+    char *argv[] = {"xdg-open", (char *)url, NULL};
+    pid_t pid;
+    if (posix_spawnp(&pid, argv[0], NULL, NULL, argv, environ)) return 0;
+    plat_thread_spawn(reap_main, (void *)(intptr_t)pid, "reap", 64 << 10);
+    return 1;
+}
+
+void plat_lib_error(char *out, size_t cap) {
+    const char *e = dlerror();
+    snprintf(out, cap, "%s", e ? e : "unknown error");
+}
+void plat_lib_close(void *lib) {
+    if (lib) dlclose(lib);
+}
 void *plat_lib_open(const char *name) { return dlopen(name, RTLD_NOW | RTLD_LOCAL); }
 void *plat_lib_sym(void *lib, const char *name) { return lib ? dlsym(lib, name) : NULL; }
 

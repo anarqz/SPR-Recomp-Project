@@ -40,8 +40,8 @@ static const char *const known[] = {
     "FLIGHT_THUMBS", "FMZ", "FMZ_SEL", "FOV", "FOV_PATCH", "FPS60", "FPS_LIMIT", "FRAME_GEN", "FREEZE_IDLE", "FREE_CORES", "FULLSCREEN", "GPL", "GPL_DRAW_BUILD", "GPU",
     "GPU_INDEX", "GPU_NAME", "GYRO_BIAS", "HDR", "HDR_GAME_NITS", "HDR_NATIVE", "HDR_PEAK_NITS", "HDR_SHOULDER", "HDR_TRACE", "HDR_UI_NITS", "HIGHFPS_FIX", "HOST_PROPS_CACHE", "INPUT", "INPUT_RECORD", "INPUT_SCRIPT", "LANG", "LIB_PREBUILD",
     "LIB_PREBUILD_KEEP", "LIB_PREBUILD_THREADS", "LIST_RESTART", "LOCALE", "LOD_GUARD", "MEMORY", "MEM_REPORT", "MENU_LANG", "MENU_THEME", "MENU_TEST",
-    "MENU_TEST_DIR", "MENU_TEST_SET", "MINIMAL_LAYOUT", "MIRROR_GAP", "MODS", "MOTION", "MOUSE_CAMERA", "MOUSE_INVERT_Y", "MOUSE_SENS", "RAIDERS_MOUSE", "MOVIE_HOST", "MOVIE_PACE", "MVK_UPSCALE_BLIT", "NAN_GUARD", "RAIDERS_3D", "RAIDERS_RES", "RAIDERS_SKIP_880", "RAIDERS_TICK", "RAIDERS_TICK_SLOW", "RAIDERS_WIDE", "NATIVE_GS", "NX2_READ_NOWAIT",
-    "NVN2_MODE_TRACE", "NVN2_MODE_TRACE_START_MS", "NVN2_MODE_TRACE_DURATION_MS", "ONE_PER_CORE", "OPERATION_MODE", "OUTPUT_RES", "PAD_LAYOUT", "PATCH_OUTPUT", "PATCH_SCENE", "PERF_OVERLAY", "PERF_SLOW_GPU_MS", "PERF_SLOW_MS", "PIPELINE_CACHE", "PIPE_MEMO", "PIPE_PREBUILD", "PIPE_SKIP", "PIPE_SYNC", "PIPE_WAIT", "POOL_FINI_WAIT", "POOL_LAZY",
+    "MENU_TEST_DIR", "MENU_TEST_SET", "MINIMAL_LAYOUT", "MIRROR_GAP", "MODS", "MOTION", "MOUSE_CAMERA", "MOUSE_INVERT_Y", "MOUSE_SENS", "RAIDERS_MOUSE", "MOVIE_HOST", "MOVIE_PACE", "MVK_UPSCALE_BLIT", "NAN_GUARD", "NO_PLUGINS", "RAIDERS_3D", "RAIDERS_RES", "RAIDERS_SKIP_880", "RAIDERS_TICK", "RAIDERS_TICK_SLOW", "RAIDERS_WIDE", "NATIVE_GS", "NX2_READ_NOWAIT",
+    "NVN2_MODE_TRACE", "NVN2_MODE_TRACE_START_MS", "NVN2_MODE_TRACE_DURATION_MS", "ONE_PER_CORE", "OPERATION_MODE", "OUTPUT_RES", "PAD_LAYOUT", "PATCH_OUTPUT", "PATCH_SCENE", "PERF_OVERLAY", "PERF_SLOW_GPU_MS", "PERF_SLOW_MS", "PIPELINE_CACHE", "PIPE_MEMO", "PIPE_PREBUILD", "PIPE_SKIP", "PIPE_SYNC", "PIPE_WAIT", "PLUGINS", "PLUGINS_DIR", "POOL_FINI_WAIT", "POOL_LAZY",
     "PRESENT_HOLD", "PRESENT_SHOTS", "PRESENT_SHOTS_DIR", "PREWARM_XLATE", "PROBE_MOVIE", "PROBE_MOVIE_SHOT", "PROFILE", "PROFILE_CHAINS", "PROFILE_DIR", "PROFILE_FRAMES",
     "PROFILE_MAIN", "PROFILE_RENDER", "PROFILE_REPLAY", "PUSH_SKIP", "PUSH_STAGE", "RDOC", "RDOC_DIR", "RDOC_DLL", "REALTIME", "REC_BEGIN", "REC_END", "REEXEC",
     "RENDER_SCALE", "REPLAY_ASYNC",
@@ -196,6 +196,7 @@ static char *trim(char *s) {
 // The upper-case key without the prefix, in place.
 static char *norm_key(char *key) {
     for (char *p = key; *p; p++) *p = (char)toupper((unsigned char)*p);
+    if (!strncmp(key, "SPR_", 4) || !strncmp(key, "DKB_", 4)) return key + 4;
     return strncmp(key, PREFIX, PREFIX_LEN) ? key : key + PREFIX_LEN;
 }
 
@@ -291,17 +292,20 @@ static int profile_of(void) {
 
 const char *cfg_device_profile(void) { return profile_of() ? "deck" : "desktop"; }
 
-// DKB_X in the environment stands for TOTK_X and wins over it: the TOTK_ names come from TotK Recomp and stay, so its
-// fixes keep applying without a rename.
-static const char *dkb_alias(const char *name) {
+// SPR_X or DKB_X in the environment stands for TOTK_X and wins over it: the TOTK_ names come from TotK Recomp and stay, so
+// its fixes keep applying without a rename.
+static const char *env_alias(const char *name) {
     char alias[96];
     if (strncmp(name, PREFIX, PREFIX_LEN) || strlen(name) >= sizeof alias - 1) return NULL;
-    snprintf(alias, sizeof alias, "DKB_%s", name + PREFIX_LEN);
+    snprintf(alias, sizeof alias, "SPR_%s", name + PREFIX_LEN);
+    const char *e = getenv(alias);
+    if (e) return e;
+    memcpy(alias, "DKB_", 4);
     return getenv(alias);
 }
 
 static const char *env_of(const char *name) {
-    const char *e = dkb_alias(name);
+    const char *e = env_alias(name);
     return e ? e : getenv(name);
 }
 
@@ -315,6 +319,11 @@ static const char *raw_get(const char *name) {
 }
 
 const char *cfg_get(const char *name) {
+    char full[96];   // a plugin asks for SPR_X (spr_plugin.h)
+    if (!strncmp(name, "SPR_", 4) && strlen(name) < sizeof full - 2) {
+        snprintf(full, sizeof full, PREFIX "%s", name + 4);
+        name = full;
+    }
     const char *v = raw_get(name);
     if (v || strncmp(name, PREFIX, PREFIX_LEN) || !profile_of()) return v;
     for (size_t i = 0; i < sizeof DECK / sizeof *DECK; i++)
@@ -664,6 +673,24 @@ int cfg_save_to(const char *path) {
     return ok;
 }
 
+static int g_instance;   // 0: not given on the command line
+
+void cfg_set_instance(int n) { g_instance = n; }
+
+int cfg_instance(void) {
+    if (g_instance > 0) return g_instance;
+    const char *e = getenv("SPR_INSTANCE");
+    int n = cfg_parse_instance(e);   // main.c says so when it is no number
+    return n ? n : 1;
+}
+
+int cfg_parse_instance(const char *s) {
+    if (!s || *s < '1' || *s > '9') return 0;
+    char *end;
+    long n = strtol(s, &end, 10);
+    return *end || n > CFG_MAX_INSTANCE ? 0 : (int)n;
+}
+
 static char ini_path[1024];
 
 static int find_ini(void) {
@@ -672,10 +699,19 @@ static int find_ini(void) {
     if (!plat_exe_path(path, sizeof path)) return 0;
     char *cut = plat_last_sep(path);
     if (!cut) cut = strrchr(path, '/');
-    if (!cut || cut + 10 >= path + sizeof path) return 0;
+    if (!cut || cut + 24 >= path + sizeof path) return 0;
     // Bananza writes dkb.ini and reads an older totk.ini only while no dkb.ini exists; TotK keeps totk.ini.
     strcpy(cut + 1, rt_game_version ? "totk.ini" : "dkb.ini");
     snprintf(ini_path, sizeof ini_path, "%s", path);
+    if (cfg_instance() > 1) {   // a further instance has a file of its own, which starts as a copy of the first one's
+        snprintf(cut + 1, 24, "%s-%d.ini", rt_game_version ? "totk" : "dkb", cfg_instance());
+        uint64_t size = 0;
+        uint8_t *first = plat_file_exists(path) ? NULL : plat_file_read(ini_path, &size);
+        if (first && !plat_file_write_atomic(path, first, size)) rt_log("cfg: cannot copy %s to %s", ini_path, path);
+        free(first);
+        snprintf(ini_path, sizeof ini_path, "%s", path);
+        return 1;
+    }
     if (!rt_game_version && !plat_file_exists(ini_path)) {
         // No dkb.ini yet: an existing totk.ini is copied to it, so the settings carry over and every later write
         // (which only touches the changed lines) lands in dkb.ini with the rest of the file intact.

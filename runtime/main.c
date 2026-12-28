@@ -12,6 +12,9 @@
 //     --probe-aoc       mount the add-on content next to the exe and read it back; DKB_AOC_SOURCE=<romfs folder> also
 //                       compares the bytes with the folder the pack was made from
 //     --boot            run the game to the first NVN call
+//     --probe-plugin    load the enabled plugins and check the plugin ABI (tools/plugin/test_plugin_abi.py)
+//     --mod NAME        also load the plugins of mods/NAME (docs/PLUGIN-ABI.md); may be repeated
+//     --instance N      a further copy beside a running one, with its own settings, save data, log and caches (cfg.h)
 //     --seconds S       run the game (implies --boot's start-up) until the world clock (game time since the loaded
 //                       save's first frame) passed S seconds, then exit 0 at that present
 //     --shot PNG        with --seconds: save that frame; env TOTK_GPU=null|vulkan selects the back end
@@ -31,6 +34,7 @@
 #include "flight.h"
 #include "host.h"
 #include "platform/platform.h"
+#include "plugin/plugin.h"
 #include "sha256.h"
 
 #define MAX_MODULES 16
@@ -131,7 +135,9 @@ static void log_open(int game) {
         char *f = strrchr(dir, '/');
         if (f > cut) cut = f;
     }
-    const char *base = port_name();   // totk.log, dkb.log or spr.log
+    char base[32];   // totk, dkb or spr; spr-2 for the second instance
+    if (cfg_instance() > 1) snprintf(base, sizeof base, "%s-%d", port_name(), cfg_instance());
+    else snprintf(base, sizeof base, "%s", port_name());
     if (cut && (size_t)(cut - dir) + sizeof "/logs" <= sizeof dir) {
         strcpy(cut, "/logs");
         if (plat_stderr_path(err, sizeof err))
@@ -144,7 +150,7 @@ static void log_open(int game) {
     if (cut) {
         plat_file_mkdir_p(dir);
         // Raiders logged to dkb.log up to 0.4.0. Rename those logs, or a player attaches an old dkb.log to a report.
-        for (int i = 0; i < LOG_KEEP && raiders_build(); i++) {
+        for (int i = 0; i < LOG_KEEP && raiders_build() && cfg_instance() == 1; i++) {
             char number[8] = "";
             if (i) snprintf(number, sizeof number, ".%d", i);
             snprintf(from, sizeof from, "%s/dkb%s.log", dir, number);
@@ -534,7 +540,7 @@ static int selftest(void) {
 }
 
 static int usage(const char *argv0) {
-    fprintf(stderr, "usage: %s [--exefs DIR] [--romfs DIR] [--profile DIR] [--selftest | --probe-loader | "
+    fprintf(stderr, "usage: %s [--exefs DIR] [--romfs DIR] [--profile DIR] [--instance N] [--mod NAME] [--selftest | --probe-loader | "
                     "--probe-cfg | --probe-dpi | --probe-kernel | --probe-ipc | --probe-ipc-lifetime | --probe-services | --probe-fs | --probe-gfx-abi | "
                     "--probe-nvn | --probe-nvn-tex | --probe-window | --probe-shader | --probe-shader-geometry | --probe-vkmem | "
                     "--probe-vkexec | --probe-vkgeometry | --probe-vkgeometry-passthrough | --probe-vkgeometry-passthrough-ordering | --probe-vkclear | --probe-vkcopy-astc | --probe-vkpool | --probe-vkreset | --probe-astc | --probe-movie | --probe-aoc | --prepare-shaders | --translate-shaders | --warm-shaders | --boot |--seconds S [--shot PNG]]\n", argv0);
@@ -579,6 +585,8 @@ static void portable_paths(RtConfig *c) {
 }
 
 int main(int argc, char **argv) {
+    for (int i = 1; i + 1 < argc; i++)   // before mem_init, which reads the instance's settings file
+        if (!strcmp(argv[i], "--instance")) cfg_set_instance(cfg_parse_instance(argv[i + 1]));
     mem_init();   // first: claim the guest address space before anything else can land there; reads totk.ini
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
@@ -591,6 +599,12 @@ int main(int argc, char **argv) {
     cfg = (RtConfig){.exefs = rt_default_exefs, .romfs = rt_default_romfs, .profile = rt_default_profile,
                      .gpu = cfg_get("TOTK_GPU")};
     portable_paths(&cfg);   // command-line paths below still win
+    const char *own_profile = cfg_get("TOTK_PROFILE_DIR");
+    static char instance_profile[PLAT_PATH_MAX * 3 + 16];
+    if (cfg_instance() > 1 && cfg.profile && !(own_profile && *own_profile)) {
+        snprintf(instance_profile, sizeof instance_profile, "%s-%d", cfg.profile, cfg_instance());
+        cfg.profile = instance_profile;
+    }
     if (cfg.gpu && strcmp(cfg.gpu, "null") && strcmp(cfg.gpu, "vulkan")) {
         rt_logf("TOTK_GPU must be null or vulkan, not '%s'\n", cfg.gpu);
         return 2;
@@ -608,6 +622,15 @@ int main(int argc, char **argv) {
             double s = strtod(argv[i], &end);
             if (*end || !(s > 0) || s > 1e6) return usage(argv[0]);
             cfg.seconds = s;
+        } else if (!strcmp(argv[i], "--instance")) {   // cfg_set_instance above
+            if (++i == argc) return usage(argv[0]);
+            if (!cfg_parse_instance(argv[i])) {
+                fprintf(stderr, "--instance takes a number from 1 to %d, not '%s'\n", CFG_MAX_INSTANCE, argv[i]);
+                return 2;
+            }
+        } else if (!strcmp(argv[i], "--mod")) {
+            if (++i == argc) return usage(argv[0]);
+            plugins_add_cli_mod(argv[i]);
         } else if (!strcmp(argv[i], "--version")) {
             // The port version (VERSION, plus the commit of a checkout) and the game it was built for, so a report says
             // which build it came from.
@@ -639,6 +662,7 @@ int main(int argc, char **argv) {
     if (!strcmp(mode, "--probe-dpi")) return probe_dpi();   // the Win32 DPI awareness of totk.manifest
 #endif
     if (!strcmp(mode, "--probe-kernel")) return probe_kernel();
+    if (!strcmp(mode, "--probe-plugin")) return probe_plugin();
     if (!strcmp(mode, "--probe-ipc")) return probe_ipc();
     if (!strcmp(mode, "--probe-ipc-lifetime")) return probe_ipc_lifetime();
     if (!strcmp(mode, "--probe-services")) return probe_services();

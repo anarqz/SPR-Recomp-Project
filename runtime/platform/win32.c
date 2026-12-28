@@ -1269,13 +1269,29 @@ int plat_open_folder(const char *path) {
     return 1;
 }
 
+int plat_open_url(const char *url) {
+    if (!url || (strncmp(url, "http://", 7) && strncmp(url, "https://", 8))) return 0;
+    wchar_t w[2048];
+    if (!widen(url, w, 2048)) return 0;
+    return (INT_PTR)ShellExecuteW(NULL, L"open", w, NULL, NULL, SW_SHOWNORMAL) > 32;
+}
+
 // ---- dynamic libraries
 
 void *plat_lib_open(const char *name) {
     wchar_t w[WPATH];
     if (!widen(name, w, WPATH)) return NULL;
-    int bare = !wcschr(w, L'\\') && !wcschr(w, L'/');
-    return (void *)LoadLibraryExW(w, NULL, bare ? LOAD_LIBRARY_SEARCH_SYSTEM32 : 0);
+    if (!wcschr(w, L'\\') && !wcschr(w, L'/')) return (void *)LoadLibraryExW(w, NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    wchar_t full[WPATH];   // the search flags need an absolute path with backslashes
+    DWORD n = GetFullPathNameW(w, WPATH, full, NULL);
+    if (!n || n >= WPATH) return NULL;
+    return (void *)LoadLibraryExW(full, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+}
+
+void plat_lib_error(char *out, size_t cap) { snprintf(out, cap, "Windows error %lu", GetLastError()); }
+
+void plat_lib_close(void *lib) {
+    if (lib) FreeLibrary((HMODULE)lib);
 }
 
 void *plat_lib_sym(void *lib, const char *name) { return lib ? (void *)GetProcAddress((HMODULE)lib, name) : NULL; }

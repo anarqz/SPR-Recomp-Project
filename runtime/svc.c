@@ -13,6 +13,7 @@
 #include "ipc.h"
 #include "kernel.h"
 #include "platform/platform.h"
+#include "plugin/plugin.h"
 
 #define R_OK 0u
 #define ST_FREE 0u
@@ -264,6 +265,7 @@ static void svc_body(Cpu *c, uint32_t imm, uint64_t pc) {
                    // profile saved, logs flushed, exit code 0
         char at[160];
         rt_log("guest ExitProcess at %s; exiting", ldr_describe(pc, at, sizeof at));
+        plugins_exit();
         fs_save_flush();
         gfx_backend()->save();
         prof_write();

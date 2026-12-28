@@ -70,7 +70,8 @@ static void mesa_cache_beside_exe(void) {
     int len = plat_exe_path(dir, sizeof dir - 16);
     char *cut = len ? plat_last_sep(dir) : NULL;
     if (!cut) return;
-    strcpy(cut + 1, "mesa-cache");
+    if (cfg_instance() > 1) snprintf(cut + 1, 15, "mesa-cache-%d", cfg_instance());
+    else strcpy(cut + 1, "mesa-cache");
     plat_setenv("MESA_SHADER_CACHE_DIR", dir);
 }
 

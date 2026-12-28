@@ -29,6 +29,13 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_TITLE] = "Settings",
     [UI_MENU_TAB_SCREEN] = "Screen", [UI_MENU_TAB_GAME] = "Game", [UI_MENU_TAB_SOUND] = "Sound",
     [UI_MENU_TAB_CONTROLS] = "Controls", [UI_MENU_TAB_MENU] = "Menu", [UI_MENU_TAB_ADVANCED] = "Advanced",
+    [UI_MENU_TAB_MODS] = "Mods", [UI_MODS_BACK] = "Back", [UI_MODS_CLOSE] = "Close",
+    [UI_MODS_NONE] = "No plugins are enabled.",
+    [UI_MODS_HOWTO] = "Put a mod with a plugin folder into mods/ next to the game and name it in dkb.ini (PLUGINS = <mod>), "
+                      "or start the game with --mod <mod>.",
+    [UI_MODS_LOADED] = "Loaded", [UI_MODS_NOT_LOADED] = "Not loaded", [UI_MODS_OPTIONS] = "Options",
+    [UI_OSK_ENTER] = "Enter text", [UI_OSK_EMPTY] = "(empty)", [UI_OSK_SPACE] = "Space", [UI_OSK_SYMBOLS] = "Symbols",
+    [UI_OSK_BACKSPACE] = "Backspace", [UI_OSK_CLEAR] = "Clear",
     [UI_MENU_CONTINUE] = "Continue", [UI_MENU_QUIT] = "Quit game",
     [UI_MENU_ON] = "On", [UI_MENU_OFF] = "Off", [UI_MENU_AUTO] = "Automatic", [UI_MENU_DEFAULT_MARK] = "default",
     [UI_MENU_AFTER_RESTART] = "after restart", [UI_MENU_SET_BY_ENV] = "set by environment variable",
@@ -415,6 +422,13 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_TITLE] = "Настройки",
     [UI_MENU_TAB_SCREEN] = "Экран", [UI_MENU_TAB_GAME] = "Игра", [UI_MENU_TAB_SOUND] = "Звук",
     [UI_MENU_TAB_CONTROLS] = "Управление", [UI_MENU_TAB_MENU] = "Меню", [UI_MENU_TAB_ADVANCED] = "Дополнительно",
+    [UI_MENU_TAB_MODS] = "Моды", [UI_MODS_BACK] = "Назад", [UI_MODS_CLOSE] = "Закрыть",
+    [UI_MODS_NONE] = "Плагины не включены.",
+    [UI_MODS_HOWTO] = "Положите мод с папкой plugin в mods/ рядом с игрой и укажите его в dkb.ini (PLUGINS = <мод>) "
+                      "или запустите игру с --mod <мод>.",
+    [UI_MODS_LOADED] = "Загружен", [UI_MODS_NOT_LOADED] = "Не загружен", [UI_MODS_OPTIONS] = "Настройки",
+    [UI_OSK_ENTER] = "Введите текст", [UI_OSK_EMPTY] = "(пусто)", [UI_OSK_SPACE] = "Пробел", [UI_OSK_SYMBOLS] = "Символы",
+    [UI_OSK_BACKSPACE] = "Стереть", [UI_OSK_CLEAR] = "Очистить",
     [UI_MENU_CONTINUE] = "Продолжить", [UI_MENU_QUIT] = "Выйти из игры",
     [UI_MENU_ON] = "Вкл.", [UI_MENU_OFF] = "Выкл.", [UI_MENU_AUTO] = "Автоматически",
     [UI_MENU_DEFAULT_MARK] = "по умолчанию",
@@ -805,6 +819,13 @@ static const char *const text_ko[UI_TEXT_COUNT] = {
     [UI_MENU_TITLE] = "설정",
     [UI_MENU_TAB_SCREEN] = "화면", [UI_MENU_TAB_GAME] = "게임", [UI_MENU_TAB_SOUND] = "사운드",
     [UI_MENU_TAB_CONTROLS] = "조작", [UI_MENU_TAB_MENU] = "메뉴", [UI_MENU_TAB_ADVANCED] = "고급",
+    [UI_MENU_TAB_MODS] = "모드", [UI_MODS_BACK] = "뒤로", [UI_MODS_CLOSE] = "닫기",
+    [UI_MODS_NONE] = "켜진 플러그인이 없습니다.",
+    [UI_MODS_HOWTO] = "plugin 폴더가 있는 모드를 게임 옆의 mods/에 넣고 dkb.ini(PLUGINS = <모드>)에 적거나 "
+                      "--mod <모드>로 게임을 시작하세요.",
+    [UI_MODS_LOADED] = "불러옴", [UI_MODS_NOT_LOADED] = "불러오지 못함", [UI_MODS_OPTIONS] = "옵션",
+    [UI_OSK_ENTER] = "텍스트 입력", [UI_OSK_EMPTY] = "(비어 있음)", [UI_OSK_SPACE] = "띄어쓰기", [UI_OSK_SYMBOLS] = "기호",
+    [UI_OSK_BACKSPACE] = "지우기", [UI_OSK_CLEAR] = "모두 지우기",
     [UI_MENU_CONTINUE] = "계속하기", [UI_MENU_QUIT] = "게임 종료",
     [UI_MENU_ON] = "켜기", [UI_MENU_OFF] = "끄기", [UI_MENU_AUTO] = "자동", [UI_MENU_DEFAULT_MARK] = "기본값",
     [UI_MENU_AFTER_RESTART] = "재시작 후 적용", [UI_MENU_SET_BY_ENV] = "환경 변수로 설정됨",
@@ -1231,7 +1252,7 @@ static const char *resolve_menu_lang(void) {
     return "en";
 }
 
-const char *menu_text(UiTextId id) {
+const char *menu_lang(void) {
     static _Atomic(const char *) lang = "en";
     static _Atomic unsigned seen = ~0u;
     unsigned v = cfg_version();
@@ -1239,5 +1260,7 @@ const char *menu_text(UiTextId id) {
         atomic_store_explicit(&lang, resolve_menu_lang(), memory_order_relaxed);
         atomic_store_explicit(&seen, v, memory_order_relaxed);
     }
-    return ui_text_in(atomic_load_explicit(&lang, memory_order_relaxed), id);
+    return atomic_load_explicit(&lang, memory_order_relaxed);
 }
+
+const char *menu_text(UiTextId id) { return ui_text_in(menu_lang(), id); }
