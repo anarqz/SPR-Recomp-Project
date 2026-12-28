@@ -2,7 +2,7 @@
     "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
     "format": 1,
     "name": "SPR Recomp",
-    "repo": "Elie-0066/SPR-Recomp-Project",
+    "repo": "anarqz/SPR-Recomp-Project",
     "game": {
         "kind": "iso",
         "label": "Your dump of Splatoon Raiders update 65536, as a .nup file. Other versions build but are experimental."

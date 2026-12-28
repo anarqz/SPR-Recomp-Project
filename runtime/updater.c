@@ -24,8 +24,9 @@ void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 extern const char rt_port_version[];
 extern const char rt_game_target[];
 
-#define API_URL "https://api.github.com/repos/Elie-0066/SPR-Recomp-Project/releases/latest"
-#define DOWNLOADS "https://github.com/Elie-0066/SPR-Recomp-Project/releases/download/"
+// This fork's releases: an SPR Recomp release has no plugin API, so updating to one would stop every mod.
+#define API_URL "https://api.github.com/repos/anarqz/SPR-Recomp-Project/releases/latest"
+#define DOWNLOADS "https://github.com/anarqz/SPR-Recomp-Project/releases/download/"
 #define INSTALL_RECORD "spr-install.json"      // installer/raiders.py STATE: the setup wrote this folder
 #define WORK_DIR "SPR-Recomp-update"           // beside the install folder: the setup refuses to run from inside it
 #define WORK_MARK "made-by-spr-recomp.txt"     // only a folder with this file in it is ever emptied

@@ -7,9 +7,10 @@ import os
 import re
 import urllib.request
 
-# This fork's own releases (.github/workflows/spr-release.yml): DKB Recomp's would offer a Bananza installer. With no
-# release published yet, or no network, the check says nothing.
-API = 'https://api.github.com/repos/Elie-0066/SPR-Recomp-Project/releases/latest'
+# This fork's own releases (.github/workflows/spr-release.yml): SPR Recomp's would replace an install that has the plugin
+# API with one that has not, and DKB Recomp's would offer a Bananza installer. With no release published yet, or no
+# network, the check says nothing.
+API = 'https://api.github.com/repos/anarqz/SPR-Recomp-Project/releases/latest'
 TIMEOUT = 3
 
 

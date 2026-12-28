@@ -6,6 +6,9 @@ that native mods such as [RaidersMP](https://github.com/anarqz/RaidersMP), the o
 SPR Recomp 0.5.1 as its authors released it: see [their releases](https://github.com/Elie-0066/SPR-Recomp-Project/releases)
 for what that version brings, and thank them for it.
 
+Its version is 0.5.1.1: SPR Recomp 0.5.1 with this fork's additions. The setup and the F1 menu look for updates in this
+fork's releases, so an install keeps the plugin API.
+
 ## New in this fork
 
 - **Native plugins** (`docs/PLUGIN-ABI.md`). A mod with a `plugin/` folder holding a `.dll` (Windows) or `.so` (Linux)
