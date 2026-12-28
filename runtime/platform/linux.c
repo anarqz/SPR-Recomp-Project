@@ -344,7 +344,11 @@ PlatFiber *plat_fiber_new(size_t stack, void (*fn)(void *arg), void *arg) {
     mprotect(m, 4096, PROT_NONE);
     f->stack = m, f->size = stack;
     uint64_t *top = (uint64_t *)(((uintptr_t)m + stack) & ~(uintptr_t)15);
-    uint64_t *sp = top - 10;   // fpu state (2 words), r15, r14, r13, r12, rbx, rbp, return address, padding
+    // 11 words, so that plat_fiber_swap's ret leaves rsp 16-byte aligned at plat_fiber_entry's call, and fn starts with
+    // rsp 8 below a 16-byte boundary, as the System V ABI has every function start. With 10, fn and everything it
+    // called ran 8 bytes off, and an aligned SSE store to the stack (movaps, which compilers use for local structs)
+    // faulted: a plugin's override of nn::socket's EventFd did on the first online call.
+    uint64_t *sp = top - 11;   // fpu state (2 words), r15, r14, r13, r12, rbx, rbp, return address, padding (2 words)
     sp[0] = 0x037f;            // x87 control word: the default
     sp[1] = 0x1f80;            // MXCSR: the default
     sp[2] = sp[3] = 0;         // r15, r14
@@ -352,7 +356,7 @@ PlatFiber *plat_fiber_new(size_t stack, void (*fn)(void *arg), void *arg) {
     sp[5] = (uint64_t)(uintptr_t)fn;    // r12
     sp[6] = sp[7] = 0;         // rbx, rbp
     sp[8] = (uint64_t)(uintptr_t)plat_fiber_entry;
-    sp[9] = 0;
+    sp[9] = sp[10] = 0;
     f->sp = sp;
     return f;
 }
