@@ -823,6 +823,7 @@ static void unmount(const char *name) {
     if (!n || n >= 32 || (snprintf(probe, sizeof probe, "%s:", name), !romfs_owns(probe) && !aoc_owns(probe)))
         rt_fatal("fs: unmount of unknown mount %s", name ? name : "(null)");
     if (aoc_owns(probe)) aoc_unmount(name);   // the generic Unmount also ends an add-on content mount
+    else romfs_unmount(name);
 }
 
 static uint32_t commit(const char *name) {
@@ -1052,16 +1053,20 @@ static uint32_t delete_recursive(const char *path) {
 }
 
 static uint32_t open_directory(uint64_t *out, const char *path, int mode) {
-    if (romfs_owns(path)) rt_fatal("fs: OpenDirectory on the RomFS (%s) is not implemented", path);
     if (aoc_owns(path)) rt_fatal("fs: OpenDirectory on add-on content (%s) is not implemented", path);
-    char p[PATH_CAP];
-    uint32_t r = host_path(path, p, sizeof p);
-    if (r) return r;
     if (!out || mode < 1 || mode > 3) return FS_R_INVALID_ARGUMENT;
-    if (plat_fs_kind(p) != PLAT_FS_DIR) return FS_R_PATH_NOT_FOUND;
-    Listing l;
-    int e = list_dir(p, &l);
-    if (e) return fs_result(e);
+    Listing l = {0};
+    if (romfs_owns(path)) {
+        uint32_t r = romfs_list(path, listing_add, &l);
+        if (r) return r;
+    } else {
+        char p[PATH_CAP];
+        uint32_t r = host_path(path, p, sizeof p);
+        if (r) return r;
+        if (plat_fs_kind(p) != PLAT_FS_DIR) return FS_R_PATH_NOT_FOUND;
+        int e = list_dir(p, &l);
+        if (e) return fs_result(e);
+    }
     plat_mutex_lock(&lock);
     for (int i = 0; i < NDIRS; i++)
         if (!dirs[i].used) {
@@ -1091,6 +1096,18 @@ static uint32_t read_directory(int64_t *count, DirectoryEntry *out, uint64_t h, 
         out[n].size = is_dir ? 0 : (int64_t)e->size;
         n++;
     }
+    *count = n;
+    return 0;
+}
+
+// Result GetDirectoryEntryCount(int64_t *count, DirectoryHandle): the entries the open mode lists, read or not
+static uint32_t directory_entry_count(int64_t *count, uint64_t h) {
+    if (h < DIR_BASE || h >= DIR_BASE + NDIRS || !count) return FS_R_INVALID_ARGUMENT;
+    Dir *d = &dirs[h - DIR_BASE];
+    if (!d->used) return FS_R_INVALID_ARGUMENT;
+    int64_t n = 0;
+    for (int i = 0; i < d->n; i++)
+        if (strlen(d->e[i].name) < 769 && (d->mode & (d->e[i].kind == PLAT_FS_DIR ? 1 : 2))) n++;
     *count = n;
     return 0;
 }
@@ -1126,6 +1143,7 @@ static void ov_create_directory(Cpu *c) { ret_x(c, create_directory(arg_p(c, 0))
 static void ov_delete_recursive(Cpu *c) { ret_x(c, delete_recursive(arg_p(c, 0))); }
 static void ov_open_directory(Cpu *c) { ret_x(c, open_directory(arg_p(c, 0), arg_p(c, 1), I32(2))); }
 static void ov_read_directory(Cpu *c) { ret_x(c, read_directory(arg_p(c, 0), arg_p(c, 1), arg_x(c, 2), I64(3))); }
+static void ov_directory_count(Cpu *c) { ret_x(c, directory_entry_count(arg_p(c, 0), arg_x(c, 1))); }
 static void ov_close_directory(Cpu *c) { close_directory(arg_x(c, 0)); }
 static void ov_mount_save(Cpu *c) { ret_x(c, mount_save(arg_p(c, 0), arg_p(c, 1))); }
 static void ov_mount_save_ro(Cpu *c) { ret_x(c, mount_save_ro(arg_p(c, 0), arg_x(c, 1), arg_p(c, 2))); }
@@ -1168,6 +1186,7 @@ static void ov_set_priority(Cpu *c) { (void)c; }
 #define S_DELETE_RECURSIVE "_ZN2nn2fs26DeleteDirectoryRecursivelyEPKc"
 #define S_OPEN_DIRECTORY "_ZN2nn2fs13OpenDirectoryEPNS0_15DirectoryHandleEPKci"
 #define S_READ_DIRECTORY "_ZN2nn2fs13ReadDirectoryEPlPNS0_14DirectoryEntryENS0_15DirectoryHandleEl"
+#define S_DIRECTORY_COUNT "_ZN2nn2fs22GetDirectoryEntryCountEPlNS0_15DirectoryHandleE"
 #define S_CLOSE_DIRECTORY "_ZN2nn2fs14CloseDirectoryENS0_15DirectoryHandleE"
 #define S_MOUNT_SAVE "_ZN2nn2fs13MountSaveDataEPKcRKNS_7account3UidE"
 #define S_MOUNT_SAVE_RO "_ZN2nn2fs21MountSaveDataReadOnlyEPKcNS_13ApplicationIdERKNS_7account3UidE"
@@ -1205,6 +1224,7 @@ HOST_OVERRIDE(S_CREATE_DIRECTORY, ov_create_directory);
 HOST_OVERRIDE(S_DELETE_RECURSIVE, ov_delete_recursive);
 HOST_OVERRIDE(S_OPEN_DIRECTORY, ov_open_directory);
 HOST_OVERRIDE(S_READ_DIRECTORY, ov_read_directory);
+HOST_OVERRIDE(S_DIRECTORY_COUNT, ov_directory_count);
 HOST_OVERRIDE(S_CLOSE_DIRECTORY, ov_close_directory);
 HOST_OVERRIDE(S_MOUNT_SAVE, ov_mount_save);
 HOST_OVERRIDE(S_MOUNT_SAVE_RO, ov_mount_save_ro);
@@ -1244,7 +1264,7 @@ HOST_OVERRIDE(S_IS_MOUNTED, ov_is_mounted);
 static const char *const probe_symbols[] = {
     S_OPEN_FILE, S_FILE_SIZE, S_CLOSE_FILE, S_ENTRY_TYPE, S_READ_FILE, S_READ_OPTIONS, S_READ_EXACT, S_WRITE_FILE,
     S_SET_FILE_SIZE, S_FLUSH_FILE, S_CREATE_FILE, S_DELETE_FILE, S_RENAME_FILE, S_CREATE_DIRECTORY, S_DELETE_RECURSIVE,
-    S_OPEN_DIRECTORY, S_READ_DIRECTORY, S_CLOSE_DIRECTORY, S_MOUNT_SAVE, S_MOUNT_SAVE_RO, S_SAVE_EXISTS, S_MOUNT_TEMP,
+    S_OPEN_DIRECTORY, S_READ_DIRECTORY, S_DIRECTORY_COUNT, S_CLOSE_DIRECTORY, S_MOUNT_SAVE, S_MOUNT_SAVE_RO, S_SAVE_EXISTS, S_MOUNT_TEMP,
     S_UNMOUNT, S_COMMIT, S_CREATE_CACHE, S_DELETE_CACHE, S_MOUNT_CACHE, S_OPEN_CACHE_LIST, S_READ_CACHE_LIST,
     S_CLOSE_CACHE_LIST, S_SET_PRIORITY, S_MOUNT_ROM, S_QUERY_CACHE, S_INITIALIZE, S_IS_MOUNTED};
 #define NPROBE ((int)(sizeof probe_symbols / sizeof *probe_symbols))
@@ -1332,6 +1352,29 @@ static uint64_t probe_romfs(void) {
     CHECK(CALL(S_IS_MOUNTED, U("rom")) == 1 && !CALL(S_IS_MOUNTED, U("romx")), "IsMounted RomFS exact name");
     CHECK(RES(S_MOUNT_ROM, U("rom"), 0, 0) == 0, "MountRom(\"rom\") again");
     CHECK(RES(S_MOUNT_ROM, U("../x"), 0, 0) == FS_R_INVALID, "MountRom with a bad name");
+    CHECK(RES(S_MOUNT_ROM, U("rom2"), 0, 0) == 0 && CALL(S_IS_MOUNTED, U("rom2")) == 1, "a second MountRom");
+    // The root's folders and files, counted through both mounts and against the index.
+    uint64_t dir1 = 0, dir2 = 0;
+    int64_t n1 = -1, n2 = -2, files_there = 0, top = 0;
+    CHECK(RES(S_OPEN_DIRECTORY, U(&dir1), U("rom:/"), 3) == 0 && RES(S_DIRECTORY_COUNT, U(&n1), dir1) == 0, "rom:/ opens");
+    CHECK(RES(S_OPEN_DIRECTORY, U(&dir2), U("rom2:/"), 2) == 0 && RES(S_DIRECTORY_COUNT, U(&n2), dir2) == 0, "rom2:/ opens");
+    char first[1024] = "";
+    for (uint64_t i = 0; i < count; i++) {
+        const char *name = romfs_entry(i, NULL, NULL), *slash = strchr(name, '/');
+        size_t len = slash ? (size_t)(slash - name) : strlen(name);
+        files_there += !slash;
+        if (!slash || strncmp(first, name, len) || first[len]) top++;
+        if (slash && len < sizeof first) memcpy(first, name, len), first[len] = 0;
+    }
+    int more = romfs_overlay_count() != 0;   // mods can add to the root, and the index rows leave them out
+    CHECK((more ? n1 >= top : n1 == top) && (more ? n2 >= files_there : n2 == files_there), "root entries %lld and %lld, expected %lld and %lld", (long long)n1,
+          (long long)n2, (long long)top, (long long)files_there);
+    printf("romfs: %lld entries in the root, %lld of them files\n", (long long)n1, (long long)n2);
+    CALL(S_CLOSE_DIRECTORY, dir1);
+    CALL(S_CLOSE_DIRECTORY, dir2);
+    CHECK(RES(S_OPEN_DIRECTORY, U(&dir1), U("rom:/no such folder"), 3) == FS_R_PATH_NOT_FOUND, "a missing RomFS folder");
+    CALL(S_UNMOUNT, U("rom2"));
+    CHECK(!CALL(S_IS_MOUNTED, U("rom2")) && CALL(S_IS_MOUNTED, U("rom")) == 1, "Unmount of the second name only");
     probe_paths();
 
     PlatFile *image = plat_file_open(romfs_image_path());

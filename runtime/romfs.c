@@ -53,7 +53,11 @@ static PlatFile *image;
 static const uint8_t *image_map;
 static char image_file[2048];
 static char index_dir[2048];         // the directory of romfs-index.bin: the proof file's default place
-static char mount_name[32];
+// The RomFS mounts: the game's own, and a second one the online library makes under its own name. A slot keeps its name
+// for good and only its use is switched, so paths are matched without the lock.
+#define NROM_MOUNTS 8
+static char mount_names[NROM_MOUNTS][32];
+static volatile int32_t mount_used[NROM_MOUNTS];
 static PlatMutex lock = PLAT_MUTEX_INIT;
 static uint64_t handles[NH];         // file index + 1; 0 is free
 static uint32_t handle_ovl[NH];      // overlay slot + 1 of an open handle, 0 = original
@@ -949,30 +953,56 @@ const char *romfs_overlay(size_t k, const char **file, uint64_t *size, int *is_a
     return overlays[k].name;
 }
 
-int romfs_owns(const char *path) {
-    size_t n = strlen(mount_name);
-    return n && path && !strncmp(path, mount_name, n) && path[n] == ':';
+// The mount name a path starts with ("<mount>:..."), or NULL.
+static const char *mount_of(const char *path) {
+    for (int i = 0; path && i < NROM_MOUNTS; i++) {
+        if (!__atomic_load_n(&mount_used[i], __ATOMIC_ACQUIRE)) continue;
+        size_t n = strlen(mount_names[i]);
+        if (!strncmp(path, mount_names[i], n) && path[n] == ':') return mount_names[i];
+    }
+    return NULL;
+}
+
+int romfs_owns(const char *path) { return mount_of(path) != NULL; }
+
+// The path of a folder below its mount, without slashes at the end: "" for the root, NULL when it is no RomFS path.
+static const char *folder_relative(const char *path, char *buf, size_t cap) {
+    const char *m = mount_of(path);
+    size_t n = m ? strlen(path) : 0, root = m ? strlen(m) + 1 : 0;
+    if (!m || n >= cap) return NULL;
+    memcpy(buf, path, n + 1);
+    while (n > root && buf[n - 1] == '/') buf[--n] = 0;
+    return n == root ? "" : romfs_path_relative(m, buf);
 }
 
 int romfs_handle(uint64_t h) { return h > ROMFS_HANDLE_BASE && h < ROMFS_HANDLE_BASE + NH; }
 
 uint32_t romfs_mount(const char *name) {
     fs_init();
-    if (!name || !romfs_path_valid_relative(name) || strlen(name) >= sizeof mount_name || strchr(name, '/') ||
+    if (!name || !romfs_path_valid_relative(name) || !*name || strlen(name) >= sizeof mount_names[0] || strchr(name, '/') ||
         strchr(name, ':'))
         return FS_R_INVALID;
     plat_mutex_lock(&lock);
-    if (*mount_name && strcmp(name, mount_name)) rt_fatal("second RomFS mount %s (%s is mounted)", name, mount_name);
-    strcpy(mount_name, name);
+    int slot = 0;
+    while (slot < NROM_MOUNTS && *mount_names[slot] && strcmp(name, mount_names[slot])) slot++;
+    if (slot == NROM_MOUNTS) rt_fatal("fs: more than %d names for the RomFS", NROM_MOUNTS);
+    strcpy(mount_names[slot], name);
+    __atomic_store_n(&mount_used[slot], 1, __ATOMIC_RELEASE);
     plat_mutex_unlock(&lock);
     rt_log("fs mount %s: -> RomFS", name);
     return 0;
 }
 
+void romfs_unmount(const char *name) {
+    for (int i = 0; i < NROM_MOUNTS; i++)
+        if (*mount_names[i] && !strcmp(name, mount_names[i])) __atomic_store_n(&mount_used[i], 0, __ATOMIC_RELEASE);
+    rt_log("fs unmount %s: the RomFS", name);
+}
+
 uint32_t romfs_open(uint64_t *out, const char *path, int mode) {
     fs_trace("rom", path);
     if (!out || mode != FS_OPEN_READ) return FS_R_UNSUPPORTED_OPEN;
-    const char *p = romfs_path_relative(mount_name, path);
+    const char *p = romfs_path_relative(mount_of(path), path);
     if (!p) return FS_R_PATH_NOT_FOUND;
     uint64_t i = file_index(p);
     if (i == UINT64_MAX) return FS_R_PATH_NOT_FOUND;
@@ -1127,8 +1157,13 @@ void romfs_close(uint64_t h) {
 
 uint32_t romfs_entry_type(int *out, const char *path) {
     if (!out) return FS_R_INVALID;
-    const char *p = romfs_path_relative(mount_name, path);
+    char buf[4096];
+    const char *p = folder_relative(path, buf, sizeof buf);
     if (!p) return FS_R_PATH_NOT_FOUND;
+    if (!*p) {
+        *out = FS_ENTRY_DIRECTORY;
+        return 0;
+    }
     if (file_index(p) != UINT64_MAX) {
         *out = FS_ENTRY_FILE;
         return 0;
@@ -1142,8 +1177,40 @@ uint32_t romfs_entry_type(int *out, const char *path) {
     return FS_R_PATH_NOT_FOUND;
 }
 
+// Calls add once for each file and folder directly in a RomFS folder. The index is sorted by path, so the files below
+// one subfolder are neighbours and the subfolder is reported at the first of them.
+uint32_t romfs_list(const char *path, int (*add)(const char *name, int kind, uint64_t size, void *ctx), void *ctx) {
+    char buf[4096], dir[4096], last[1024] = "", name[1024];
+    const char *p = folder_relative(path, buf, sizeof buf);
+    if (!p || snprintf(dir, sizeof dir, *p ? "%s/" : "%s", p) >= (int)sizeof dir) return FS_R_PATH_NOT_FOUND;
+    size_t n = strlen(dir);
+    if (n && !folder_exists(dir)) return FS_R_PATH_NOT_FOUND;
+    uint64_t i = lower(dir);
+    size_t k = added_lower(dir);
+    for (;;) {
+        const char *a = i < file_count ? entry_name(entry(i)) : NULL, *b = k < nadded ? added[k] : NULL;
+        if (a && strncmp(a, dir, n)) a = NULL;
+        if (b && strncmp(b, dir, n)) b = NULL;
+        if (!a && !b) return 0;
+        uint64_t row = !b || (a && strcmp(a, b) <= 0) ? i++ : file_count + k++;   // the two sorted lists merged
+        const char *rest = (row < file_count ? a : b) + n, *slash = strchr(rest, '/');
+        size_t len = slash ? (size_t)(slash - rest) : strlen(rest);
+        if (len >= sizeof name) continue;   // longer than nn::fs can name
+        memcpy(name, rest, len);
+        name[len] = 0;
+        if (slash) {
+            if (!strcmp(name, last)) continue;
+            strcpy(last, name);
+            add(name, PLAT_FS_DIR, 0, ctx);
+            continue;
+        }
+        uint32_t o = overlay_slot(row);
+        add(name, PLAT_FS_FILE, o ? overlays[o - 1].size : entry(row).size, ctx);
+    }
+}
+
 // ---- overrides
-// nn::Result nn::fs::MountRom(const char *name, void *cache, size_t cache_size)
+// nn::Result nn::fs::MountRom(const char *name, void *cache, size_t cache_size), and MountRom(const char *name)
 static void ov_mount_rom(Cpu *c) { ret_x(c, romfs_mount(arg_p(c, 0))); }
 // nn::Result nn::fs::QueryMountRomCacheSize(size_t *out): no cache needed, the host reads the image directly
 static void ov_query_cache(Cpu *c) {
@@ -1157,6 +1224,12 @@ static void ov_initialize(Cpu *c) {
     fs_init();
 }
 
+// bool nn::fs::detail::IsEnabledAccessLog(...): the SDK's own file functions write the log through a console service.
+static void ov_access_log(Cpu *c) { ret_x(c, 0); }
+
 HOST_OVERRIDE("_ZN2nn2fs8MountRomEPKcPvm", ov_mount_rom);
+HOST_OVERRIDE("_ZN2nn2fs8MountRomEPKc", ov_mount_rom);
+HOST_OVERRIDE("_ZN2nn2fs6detail18IsEnabledAccessLogEj", ov_access_log);
+HOST_OVERRIDE("_ZN2nn2fs6detail18IsEnabledAccessLogEv", ov_access_log);
 HOST_OVERRIDE("_ZN2nn2fs22QueryMountRomCacheSizeEPm", ov_query_cache);
 HOST_OVERRIDE("_ZN2nn2fs24InitializeForApplicationEv", ov_initialize);

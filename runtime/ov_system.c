@@ -125,9 +125,10 @@ static void ov_desired_language(Cpu *c) {
 
 static void ov_oe_initialize(Cpu *c) { (void)c; rt_log("oe: application environment: a local host process"); }
 
+// Result Initialize(): the Switch 2 SDK's returns a Result, which Pia checks.
 static void ov_nifm_initialize(Cpu *c) {
-    (void)c;
     rt_log("nifm: offline host; network requests are unavailable");
+    ret_x(c, 0);
 }
 
 static void ov_nifm_submit(Cpu *c) {
@@ -731,6 +732,43 @@ static void ov_current_time(Cpu *c) {
 // returning the 0x18-byte struct through x8 would write through a stale pointer (time_host.c).
 static void ov_steady_now(Cpu *c) { ret_x(c, (uint64_t)steady_now().value); }
 
+static void write_timespec(Cpu *c, int arg, uint64_t ns) {
+    int64_t *out = arg_p(c, arg);
+    mem_thaw(arg_x(c, arg), 16);
+    out[0] = (int64_t)(ns / 1000000000ull);
+    out[1] = (int64_t)(ns % 1000000000ull);
+}
+
+// int clock_gettime(clockid_t id, struct timespec *out): 0 is the wall clock, 1 the steady clock. The SDK's own asks the
+// two functions that nn::time::Initialize registers with the C library. ov_time_initialize replaces that, so without
+// this every clock call fails with EAGAIN, and std::chrono::steady_clock::now throws.
+static void ov_clock_gettime(Cpu *c) {
+    uint32_t id = (uint32_t)arg_x(c, 0);
+    if (id > 1 || !arg_p(c, 1)) { ret_x(c, 0xffffffffu); return; }
+    write_timespec(c, 1, id ? plat_now_ns() : plat_unix_time_ns());
+    ret_x(c, 0);
+}
+
+// Result GetStandardUserSystemClockCurrentTimespec / GetStandardSteadyClockCurrentTimespec(timespec *out)
+static void ov_user_timespec(Cpu *c) {
+    if (!arg_p(c, 0)) { ret_x(c, TIME_R_INVALID); return; }
+    write_timespec(c, 0, plat_unix_time_ns());
+    ret_x(c, 0);
+}
+static void ov_steady_timespec(Cpu *c) {
+    if (!arg_p(c, 0)) { ret_x(c, TIME_R_INVALID); return; }
+    write_timespec(c, 0, plat_now_ns());
+    ret_x(c, 0);
+}
+
+// void nn::crypto::GenerateCryptographicallyRandomBytes(void *out, size_t size): the SDK's own asks a console service.
+static void ov_random_bytes(Cpu *c) {
+    uint64_t n = arg_x(c, 1);
+    if (!n) return;
+    mem_thaw(arg_x(c, 0), n);
+    need(plat_random(arg_p(c, 0), (size_t)n), "crypto: random bytes");
+}
+
 // Result ToCalendarTime(CalendarTime *out, CalendarAdditionalInfo *info, const PosixTime &t): local time
 static void ov_to_calendar(Cpu *c) {
     CalendarTime *out = arg_p(c, 0);
@@ -1188,6 +1226,10 @@ HOST_OVERRIDE("_ZN2nn4time26StandardNetworkSystemClock20IsAccuracySufficientEv",
 HOST_OVERRIDE("_ZN2nn4time23StandardUserSystemClock14GetCurrentTimeEPNS0_9PosixTimeE", ov_current_time);
 HOST_OVERRIDE("_ZN2nn4time26StandardNetworkSystemClock14GetCurrentTimeEPNS0_9PosixTimeE", ov_current_time);
 HOST_OVERRIDE("_ZN2nn4time19StandardSteadyClock3nowEv", ov_steady_now);
+HOST_OVERRIDE("clock_gettime", ov_clock_gettime);
+HOST_OVERRIDE("_ZN2nn4time41GetStandardUserSystemClockCurrentTimespecEP8timespec", ov_user_timespec);
+HOST_OVERRIDE("_ZN2nn4time37GetStandardSteadyClockCurrentTimespecEP8timespec", ov_steady_timespec);
+HOST_OVERRIDE("_ZN2nn6crypto36GenerateCryptographicallyRandomBytesEPvm", ov_random_bytes);
 HOST_OVERRIDE("_ZN2nn4time14ToCalendarTimeEPNS0_12CalendarTimeEPNS0_22CalendarAdditionalInfoERKNS0_9PosixTimeE",
               ov_to_calendar);
 HOST_OVERRIDE("_ZN2nn4time19ToCalendarTimeInUtcERKNS0_9PosixTimeE", ov_to_calendar_utc);

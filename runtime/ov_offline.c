@@ -341,8 +341,9 @@ static void no_token(Cpu *c) {
 }
 // AsyncContext: the host makes no IPC object; the completion event fires at once and the result is a failure
 static void async_event(Cpu *c) {
-    kern_bind_system_event(c, arg_x(c, 1), 0);
-    kern_signal_system_event(arg_x(c, 1));
+    uint64_t ev = arg_x(c, 1);   // the bind calls the SDK, which leaves other values in x0-x2
+    kern_bind_system_event(c, ev, 0);
+    kern_signal_system_event(ev);
     ret_x(c, 0);
 }
 static void async_done(Cpu *c) {
