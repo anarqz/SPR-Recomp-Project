@@ -40,6 +40,7 @@ GAME = 'raiders'
 STATE = 'spr-install.json'
 OWNER = '.spr-setup-owner.json'
 DEST_OWNER = '.spr-install-owner.json'
+MODS_DIR = 'mods'          # the runtime's mods folder, which a launcher may fill before the first setup
 EXE_NAME = 'spr-recomp' + B.EXE
 MODULES = ('main', 'sdk', 'subsdk0')
 EXEFS_FILES = ('main', 'main.npdm', 'rtld', 'sdk', 'subsdk0')
@@ -211,6 +212,30 @@ def nup_source(layout, path, select):
     return version, listing, size
 
 
+def check_new_destination(dest):
+    """An install folder without SPR's state may be empty, or hold what an interrupted first run of this setup left
+    there (its owner file and lock). It may also hold mods/: a launcher may put the game's mods in place before the
+    first setup. Infinity Launcher installs a mod such as RaidersMP into <install>/game/mods, then runs this setup with
+    --dest <install>/game. The setup never writes or removes anything in mods/: plain_destination and the steps name
+    each path they touch. InstallError spr.dest_unrelated for anything else."""
+    names = {p.name for p in dest.iterdir()}
+    if MODS_DIR in names:
+        B.ensure_plain(dest / MODS_DIR)
+        if not (dest / MODS_DIR).is_dir():
+            raise InstallError('spr.dest_unrelated', path=str(dest))
+        names.discard(MODS_DIR)
+    if not names:
+        return
+    try:
+        B.ensure_plain(dest / DEST_OWNER)
+        partial = json.loads((dest / DEST_OWNER).read_text(encoding='utf-8'))
+        ours = partial == {'game': GAME, 'destination': str(dest)} and names <= {DEST_OWNER, '.dkb-setup.lock'}
+    except (OSError, ValueError):
+        ours = False
+    if not ours:
+        raise InstallError('spr.dest_unrelated', path=str(dest))
+
+
 def plain_destination(dest, dlls=()):
     files = (STATE, STATE + '.tmp', DEST_OWNER, '.dkb-setup.lock', 'dkb.ini', 'dkb.ini.tmp', 'totk.ini',
              'totk.ini.tmp', 'romfs-index.bin', 'seed-nvn2.bin', EXE_NAME, 'totk_xlate' + B.EXE, 'totk_xlate.id',
@@ -342,16 +367,8 @@ def preflight(layout, options, dest, temp, rep):
     overlap = path_overlap(dest, temp, inputs)
     if overlap:
         raise overlap
-    if dest.exists() and old is None and any(dest.iterdir()):
-        try:
-            B.ensure_plain(dest / DEST_OWNER)
-            partial = json.loads((dest / DEST_OWNER).read_text(encoding='utf-8'))
-            ours = partial == {'game': GAME, 'destination': str(dest)}
-            ours &= {p.name for p in dest.iterdir()} <= {DEST_OWNER, '.dkb-setup.lock'}
-        except (OSError, ValueError):
-            ours = False
-        if not ours:
-            raise InstallError('spr.dest_unrelated', path=str(dest))
+    if dest.exists() and old is None:
+        check_new_destination(dest)
     if B.nuget_needs_fallback(temp) and any(c.isspace() for c in tempfile.gettempdir()):
         raise InstallError('dkb.temp_space', path=str(temp))
     owner = {'game': GAME, 'destination': str(dest), 'temporary': str(temp)}

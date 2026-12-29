@@ -43,6 +43,40 @@ class PathOverlap(unittest.TestCase):
             self.assertIn('{other}', catalog[key])
 
 
+class NewDestination(unittest.TestCase):
+    """A first setup takes an empty install folder, one an interrupted first run left, or one where a launcher already
+    put the game's mods/ (Infinity Launcher installs RaidersMP into <install>/game/mods before the setup runs)."""
+
+    def refused(self, dest):
+        with self.assertRaises(R.InstallError) as e:
+            R.check_new_destination(dest)
+        self.assertEqual(e.exception.id, 'spr.dest_unrelated')
+
+    def test_mods_folder_alone_counts_as_empty(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / 'game'
+            dest.mkdir()
+            R.check_new_destination(dest)   # empty
+            (dest / 'mods' / 'raidersmp').mkdir(parents=True)
+            (dest / 'mods' / 'raidersmp' / 'mod.json').write_text('{}', encoding='utf-8')
+            R.check_new_destination(dest)
+            (dest / R.DEST_OWNER).write_text(json.dumps({'game': R.GAME, 'destination': str(dest)}), encoding='utf-8')
+            R.check_new_destination(dest)   # a first run that stopped, with the mods
+
+    def test_other_files_are_refused(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / 'game'
+            (dest / 'mods').mkdir(parents=True)
+            (dest / 'saves').mkdir()
+            self.refused(dest)
+            (dest / 'saves').rmdir()
+            (dest / 'mods').rmdir()
+            (dest / 'mods').write_text('', encoding='utf-8')   # a file named mods is not the mods folder
+            self.refused(dest)
+
+
 class OwnRomfs(unittest.TestCase):
     """A RomFS folder lands in the install folder, which then runs without the dump (SPR issue #32)."""
 
