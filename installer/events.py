@@ -7,12 +7,18 @@ Every event has "type" and "t" (seconds since the start). Types:
     progress  step, phase, and done/total/unit (bytes, chunks, objects, shaders) when the amount is known
     space     dest, need, free (bytes on the install disk; with the temp folder on the same disk need includes it),
               temp, temp_need, temp_free, same_disk
-    warning   id, params
-    error     id, params, step (absent outside a step)
+    warning   id, params, message
+    error     id, params, message, step (absent outside a step)
     end       result: ok | failed | cancelled, seconds
 
-Text is never the payload: ids name a step ("step.<id>"), a phase ("phase.<step>.<phase>") or a message ("<id>"),
-and installer/text/en.json holds their English text with {param} placeholders. The log renders events with it.
+Ids name a step ("step.<id>"), a phase ("phase.<step>.<phase>") or a message ("<id>"), and installer/text/en.json
+holds their English text with {param} placeholders. The log renders events with it, and warnings and errors also carry
+it as "message", for a launcher that shows the setup's own words. The setup window translates the id instead.
+
+With SPR_PLAIN_PROGRESS=1 in the environment (recomplauncher.json's prepare.env sets it) each step and progress event
+is followed by a plain line "progress <0..1> <step's English name>". Launchers that read no JSON, Infinity Launcher up
+to 0.4.7 among them, move their bar with it. The fraction weighs each step by how long it takes (Reporter.weights) and
+never goes back. The window and the tests skip lines that are not JSON.
 """
 import json
 import os
@@ -53,6 +59,11 @@ class Reporter:
             Path(log_path).parent.mkdir(parents=True, exist_ok=True)
             self.log_file = open(log_path, 'a', encoding='utf-8', buffering=1)
         self.log_path = log_path
+        self.plain = os.environ.get('SPR_PLAIN_PROGRESS') == '1'
+        self.weights = {}                # step id -> its share of the run; a step not named weighs 1
+        self.run_steps = []              # the steps that run, from the start and plan events
+        self.finished = set()
+        self.fraction = 0.0              # the last fraction a plain line gave
 
     def elapsed(self):
         return time.monotonic() - self.t0
@@ -67,9 +78,33 @@ class Reporter:
         event = {'type': type, 't': round(self.elapsed(), 2), **fields}
         with self.lock:
             self.out.write(json.dumps(event, ensure_ascii=False) + '\n')
+            line = self.plain_line(event) if self.plain else None
+            if line:
+                self.out.write(line + '\n')
             self.out.flush()
         self.log(self.describe(event))
         return event
+
+    def plain_line(self, e):
+        """The "progress <fraction> <text>" line that follows e, or None (module docstring)."""
+        kind = e['type']
+        if kind in ('start', 'plan'):
+            self.run_steps = list(e.get('run') or e.get('steps') or [])
+            return None
+        if kind not in ('step', 'progress') or e['step'] not in self.run_steps:
+            return None
+        step, within = e['step'], 0.0
+        if kind == 'step' and e['state'] != 'started':
+            self.finished.add(step)
+        elif kind == 'progress' and e.get('total'):
+            within = min(1.0, (e.get('done') or 0) / e['total'])
+        weight = lambda s: self.weights.get(s, 1)
+        total = sum(weight(s) for s in self.run_steps) or 1
+        done = sum(weight(s) for s in self.run_steps if s in self.finished)
+        if step not in self.finished:
+            done += weight(step) * within
+        self.fraction = max(self.fraction, min(1.0, done / total))
+        return f'progress {self.fraction:.3f} {render(self.catalog, "step." + step)}'
 
     def describe(self, e):
         c = self.catalog
@@ -109,10 +144,10 @@ class Reporter:
         return self.emit('progress', **fields)
 
     def warning(self, id, **params):
-        return self.emit('warning', id=id, params=params)
+        return self.emit('warning', id=id, params=params, message=render(self.catalog, id, params))
 
     def error(self, id, params, step=None):
-        fields = {'id': id, 'params': params}
+        fields = {'id': id, 'params': params, 'message': render(self.catalog, id, params)}
         if step:
             fields['step'] = step
         return self.emit('error', **fields)

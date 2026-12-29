@@ -450,7 +450,28 @@ def lock_temp(temp):
     return stream
 
 
-def run_tool(ctx, step, command, env=None, cwd=None, name=None):
+def wait_metered(proc, log, meter, report):
+    """proc.wait(), reading what the tool adds to its log every second: meter takes the new text and gives
+    (done, total, unit) once the tool has said how far it is, which report then sends on as a progress event when it
+    changed."""
+    last = None
+    with log.open('r', encoding='utf-8', errors='replace') as tail:
+        while True:
+            try:
+                code = proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                code = None
+            amount = meter(tail.read())
+            if amount and amount != last:
+                report(*amount)
+                last = amount
+            if code is not None:
+                return code
+
+
+def run_tool(ctx, step, command, env=None, cwd=None, name=None, meter=None):
+    """Runs a tool with its output in <temp>/logs/<name or step>.log. meter, when given, reads that output as it comes
+    (wait_metered) for the step's progress."""
     plain_outputs(ctx)
     log = ctx.temp / 'logs' / f'{name or step}.log'
     ensure_plain(log)
@@ -468,7 +489,11 @@ def run_tool(ctx, step, command, env=None, cwd=None, name=None):
             ctx.reporter.log(f'{step}: Windows requires elevation to start {command[0]}')
             raise InstallError('dkb.elevation_required', exe=Path(str(command[0])).name) from None
         try:
-            code = proc.wait()
+            if meter:
+                report = lambda done, total, unit: ctx.reporter.progress(step, 'dkb_run', done, total, unit)
+                code = wait_metered(proc, log, meter, report)
+            else:
+                code = proc.wait()
         except BaseException:
             if proc.poll() is None:
                 if os.name == 'nt':

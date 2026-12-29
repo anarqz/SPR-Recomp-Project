@@ -77,6 +77,91 @@ class NewDestination(unittest.TestCase):
             self.refused(dest)
 
 
+class Meters(unittest.TestCase):
+    """The long steps' progress, read from the lines their tools write (lines as a first install of update 65536 wrote
+    them), fed in pieces as wait_metered reads them."""
+
+    def feed(self, meter, *pieces):
+        return [meter(p) for p in pieces]
+
+    def test_romfs_files(self):
+        got = self.feed(R.romfs_meter(), 'exefs: package [1] update 1.1.0 to X\n  exefs: 5/5 files, 0.05 of 0.05 GB\n',
+                        '  romfs: 200/46439 files, 0.00 of 13.84 GB (4 MB/s)\n  romfs: 400/46439 files, 0.10 of 13.84 GB\n',
+                        '')
+        self.assertEqual(got, [None, (400, 46439, 'objects'), (400, 46439, 'objects')])
+
+    def test_compile_counts_objects_not_the_link(self):
+        got = self.feed(R.compile_meter(), 'build_game: 522 generated files in 3 modules\n',
+                        '[1/669] CC temp/gen/main/main_0002.c\n[2/669] CC temp/gen/main/main_0005.c\n',
+                        '[669/669] CC temp/gen/sdk/sdk_0055.c\nobjects verified: 669\n[1/1] LINK temp/build/spr-recomp.exe\n')
+        self.assertEqual(got, [None, (2, 669, 'objects'), (669, 669, 'objects')])
+
+    def test_lift_counts_chunks_written(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            gen = Path(tmp)
+            meter = R.lift_meter(gen)
+            self.assertIsNone(meter('Raiders fixed tick: procFrame at 0x31b8c60\n'))
+            (gen / 'main').mkdir()
+            for i in range(3):
+                (gen / 'main' / f'main_{i:04}.c').write_text('', encoding='utf-8')
+            (gen / 'main' / 'manifest.json').write_text('{}', encoding='utf-8')
+            got = meter('main: 212406 functions (210289 seeds, 5 rounds), 460 chunks, discovery 2.5s\n'
+                        'sdk: 45972 functions (35941 seeds, 2 rounds), 56 chunks, discovery 0.2s\n')
+            self.assertEqual(got, (3, 516, 'chunks'))
+
+    def test_shares_of_a_step(self):
+        meter = R.share_meter(R.counted(r'seed (\d+) of (\d+) stages', 'shaders'), *R.SHADER_SPANS['translate'])
+        lo, hi = R.SHADER_SPANS['translate']
+        self.assertIsNone(meter('[host] vk: using gpu 1\n'))
+        self.assertEqual(meter('[host] gfx_shader: prepare: NVN 2 seed 1845 of 3690 stages, 1845 translated\n'),
+                         ((lo + hi) // 2, 100, 'percent'))
+        warm = R.share_meter(R.counted(r'(\d+) of (\d+) variants', 'shaders'), *R.SHADER_SPANS['warm'])
+        self.assertEqual(warm('prebuild preparation done: 4958 of 4958 variants in 233374 ms\n'), (100, 100, 'percent'))
+
+
+class Events(unittest.TestCase):
+    """What a launcher reads of the setup's stdout: errors with their English text, and plain progress lines."""
+
+    def reporter(self, plain):
+        import io
+        import os
+        from unittest import mock
+        from installer.events import Reporter
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {'SPR_PLAIN_PROGRESS': '1' if plain else '0'}):
+            rep = Reporter(out=out)
+        rep.weights = {'check': 1, 'compile': 3}
+        return rep, out
+
+    def test_error_says_its_text(self):
+        rep, out = self.reporter(False)
+        rep.error('spr.dest_unrelated', {'path': 'C:/Games/game'})
+        event = json.loads(out.getvalue())
+        self.assertEqual(event['message'],
+                         'Choose an empty destination or a folder already owned by SPR Recomp setup: C:/Games/game.')
+
+    def test_plain_lines_follow_the_steps(self):
+        rep, out = self.reporter(True)
+        rep.emit('plan', run=['check', 'compile'], skip={})
+        rep.step('check', 'started')
+        rep.step('check', 'done', seconds=1)
+        rep.step('compile', 'started')
+        rep.progress('compile', 'dkb_run', 300, 669, 'objects', force=True)
+        rep.progress('compile', 'dkb_run', 100, 669, 'objects', force=True)   # a second tool: the bar stays
+        rep.step('compile', 'done', seconds=9)
+        lines = out.getvalue().splitlines()
+        plain = [line.split(' ', 2)[:2] for line in lines if line.startswith('progress ')]
+        self.assertEqual([float(f) for _, f in plain], [0.0, 0.25, 0.25, 0.586, 0.586, 1.0])
+        self.assertTrue(all(json.loads(line) for line in lines if not line.startswith('progress ')))
+
+    def test_no_plain_lines_by_default(self):
+        rep, out = self.reporter(False)
+        rep.emit('plan', run=['check'], skip={})
+        rep.step('check', 'started')
+        self.assertFalse([line for line in out.getvalue().splitlines() if not line.startswith('{')])
+
+
 class OwnRomfs(unittest.TestCase):
     """A RomFS folder lands in the install folder, which then runs without the dump (SPR issue #32)."""
 
@@ -193,7 +278,7 @@ class DirectMouseLift(unittest.TestCase):
                     ctx.reporter.reset_mock()
                     response = '#define RT_RAIDERS_PITCH_MAP 0x7002466510ull\n' if available else ''
                     with patch.object(R, 'plain_outputs'), patch.object(
-                            R, 'run_tool', side_effect=lambda *args: header.write_text(response)) as run_tool:
+                            R, 'run_tool', side_effect=lambda *args, **kw: header.write_text(response)) as run_tool:
                         R.Lift().run(ctx)
                     self.assertIn('--raiders-mouse', run_tool.call_args.args[2])
                     if available:

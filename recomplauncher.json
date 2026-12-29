@@ -34,7 +34,8 @@
             "--no-update-check"
         ],
         "env": {
-            "PYTHONDONTWRITEBYTECODE": "1"
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "SPR_PLAIN_PROGRESS": "1"
         },
         "label": "Compiling the game on your PC (about 30 minutes)",
         "timeout": 7200,

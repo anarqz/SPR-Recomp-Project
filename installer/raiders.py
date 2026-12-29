@@ -21,6 +21,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import struct
@@ -449,11 +450,73 @@ def owned_dir(ctx, path):
     path.mkdir(parents=True)
 
 
-def run_tool(ctx, step, command, env=None, cwd=None, name=None):
+def run_tool(ctx, step, command, env=None, cwd=None, name=None, meter=None):
     """B.run_tool, which checks Bananza's file names in the install folder; this game's are checked here too."""
     plain_outputs(ctx)
-    B.run_tool(ctx, step, command, env, cwd, name)
+    B.run_tool(ctx, step, command, env, cwd, name, meter)
     plain_outputs(ctx)
+
+
+# ---- meters: how far a tool is, from what it writes to its log (B.wait_metered). Each takes the text added since its
+# last call and gives (done, total, unit), or None until the tool has said.
+
+def counted(pattern, unit, flags=re.M):
+    """The last 'done of total' that pattern's two groups found in the log."""
+    regex, last = re.compile(pattern, flags), [None]
+
+    def meter(text):
+        for m in regex.finditer(text):
+            last[0] = (int(m.group(1)), int(m.group(2)), unit)
+        return last[0]
+    return meter
+
+
+def romfs_meter():
+    """tools/extract_nup.py: '  romfs: 200/46439 files, ...' while it writes the RomFS."""
+    return counted(r'^\s*romfs: (\d+)/(\d+) files', 'objects')
+
+
+def compile_meter():
+    """tools/build_game.py runs Ninja, whose '[12/669] CC ...' lines count the objects. The link that follows is a
+    Ninja run of its own ('[1/1] LINK'), left out so that the count does not start again."""
+    return counted(r'^\[(\d+)/(\d+)\] CC ', 'objects')
+
+
+def lift_meter(gen):
+    """recomp/gen.py says how many C chunks each module gets ('main: 212406 functions (...), 460 chunks, discovery
+    2.5s') before it writes them into gen/<module>/; the chunks written so far are the .c files there."""
+    regex, totals = re.compile(r'^(\w+): \d+ functions \(.*?\), (\d+) chunks, discovery', re.M), {}
+
+    def meter(text):
+        totals.update((m.group(1), int(m.group(2))) for m in regex.finditer(text))
+        if not totals:
+            return None
+        done = 0
+        for name, total in totals.items():
+            try:
+                done += min(total, sum(1 for p in os.scandir(gen / name) if p.name.endswith('.c')))
+            except OSError:
+                pass
+        return done, sum(totals.values()), 'chunks'
+    return meter
+
+
+def share_meter(meter, lo, hi):
+    """meter's progress as a percentage of the span lo..hi of its step, for a step that runs several tools in a row."""
+    def scaled(text):
+        amount = meter(text)
+        if not amount or not amount[1]:
+            return None
+        return lo + (hi - lo) * min(amount[0], amount[1]) // amount[1], 100, 'percent'
+    return scaled
+
+
+# How long each step takes, in seconds, in a first install of update 65536 on a 16-thread laptop (installer log of
+# 2026-12-29): the shares of the whole run that "progress <fraction>" lines give each step (events.Reporter).
+STEP_WEIGHTS = {'check': 3, 'dkb_data': 126, 'dkb_translator': 1, 'lift': 141, 'compile': 676, 'dkb_shaders': 319,
+                'dkb_verify': 126, 'cleanup': 1}
+# Shares of the shader step, from the same install: the census 20 s, the translation 51 s, the pipeline libraries 233 s.
+SHADER_SPANS = {'census': (0, 6), 'translate': (6, 23), 'warm': (23, 100)}
 
 
 def replace_romfs(romfs, part):
@@ -526,7 +589,7 @@ class Data(Step):
                 B.plain_tree(part)
                 shutil.rmtree(part)
             run_tool(ctx, self.id, [ctx.layout.python, ctx.layout.tools / 'extract_nup.py', sources['nup'],
-                                    '--select', sources['nup_package'], '--out', part])
+                                    '--select', sources['nup_package'], '--out', part], meter=romfs_meter())
             check_exefs(part / 'exefs', ctx.info['hashes'])
             listing = romfs_listing(part / 'romfs')
             if B.digest(listing) != ctx.info['romfs_id']:
@@ -581,7 +644,7 @@ class Lift(Step):
         gen.mkdir(parents=True, exist_ok=True)
         cmd = [ctx.layout.python, ctx.layout.recomp / 'gen.py', '--exefs', ctx.dest / 'exefs',
                '--out', gen, '--jobs', ctx.options.jobs, '--raiders-mouse']
-        run_tool(ctx, self.id, cmd)
+        run_tool(ctx, self.id, cmd, meter=lift_meter(gen))
         if '#define RT_RAIDERS_PITCH_MAP ' not in (gen / 'patches.h').read_text(encoding='utf-8'):
             ctx.reporter.warning('warn.spr_direct_mouse_unavailable')
         return {'outputs': B.tree_key(gen)}
@@ -629,7 +692,7 @@ class Compile(Step):
             args += ['--deps', ctx.layout.deps]
         if ctx.layout.sysroot:
             args += ['--sysroot', ctx.layout.sysroot]
-        run_tool(ctx, self.id, args)
+        run_tool(ctx, self.id, args, meter=compile_meter())
         for p in (out / EXE_NAME, out / 'romfs-index.bin', *ctx.layout.dlls):
             B.copy_file(p, ctx.dest / p.name)
         return {'sha256': B.sha256(ctx.dest / EXE_NAME), 'index_sha256': B.sha256(ctx.dest / 'romfs-index.bin')}
@@ -651,14 +714,20 @@ class Shaders(Step):
     def run(self, ctx):
         work = ctx.temp / 'shaders'
         owned_dir(ctx, work)
+        # Three tools in a row: each fills its share of the step (SHADER_SPANS). The census says nothing as it goes,
+        # the translation reports 'seed 317 of 3690 stages' and the pipeline libraries '4000 of 4958 variants'.
+        spans = SHADER_SPANS
+        census = lambda text: (spans['census'][1], 100, 'percent') if 'unique NVN 2 stages written' in text else None
         run_tool(ctx, self.id, [ctx.layout.python, ctx.layout.tools / 'shader_census.py', '--version', GAME,
                                 '--romfs', ctx.info['romfs_dir'], '--exefs', ctx.dest / 'exefs', '--out', work,
-                                '--seed', ctx.dest / 'seed-nvn2.bin'], name=f'{self.id}-census')
-        run_tool(ctx, self.id, [ctx.dest / EXE_NAME, '--translate-shaders'], cwd=ctx.dest)
+                                '--seed', ctx.dest / 'seed-nvn2.bin'], name=f'{self.id}-census', meter=census)
+        run_tool(ctx, self.id, [ctx.dest / EXE_NAME, '--translate-shaders'], cwd=ctx.dest,
+                 meter=share_meter(counted(r'seed (\d+) of (\d+) stages', 'shaders'), *spans['translate']))
         # The pipeline libraries are an optimisation; a driver that crashes building them must not fail the step.
         libraries = True
         try:
-            run_tool(ctx, self.id, [ctx.dest / EXE_NAME, '--warm-shaders'], cwd=ctx.dest, name=f'{self.id}-warm')
+            run_tool(ctx, self.id, [ctx.dest / EXE_NAME, '--warm-shaders'], cwd=ctx.dest, name=f'{self.id}-warm',
+                     meter=share_meter(counted(r'(\d+) of (\d+) variants', 'shaders'), *spans['warm']))
         except InstallError as error:
             if error.id != 'dkb.tool_failed':
                 raise
@@ -753,6 +822,7 @@ def all_steps():
 
 def main(options):
     rep = Reporter()
+    rep.weights = STEP_WEIGHTS
     locks = []
     started = time.monotonic()
     try:
