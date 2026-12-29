@@ -3,10 +3,20 @@
     "format": 1,
     "name": "SPR Recomp",
     "repo": "anarqz/SPR-Recomp-Project",
-    "game": {
-        "kind": "iso",
-        "label": "Your dump of Splatoon Raiders update 65536, as a .nup file. Other versions build but are experimental."
-    },
+    "inputs": [
+        {
+            "id": "game",
+            "label": "Your Splatoon Raiders with update 65536, as a .nup file. Other versions build but are experimental.",
+            "formats": [
+                {
+                    "type": "file",
+                    "extensions": [
+                        "nup"
+                    ]
+                }
+            ]
+        }
+    ],
     "prepare": {
         "program": [
             "python/python.exe",
@@ -18,7 +28,7 @@
             "--game",
             "raiders",
             "--nup",
-            "{game}",
+            "{input:game}",
             "--dest",
             "{install}/game",
             "--no-update-check"
@@ -27,7 +37,10 @@
             "PYTHONDONTWRITEBYTECODE": "1"
         },
         "label": "Compiling the game on your PC (about 30 minutes)",
-        "timeout": 7200
+        "timeout": 7200,
+        "done": [
+            "{install}/game/spr-install.json"
+        ]
     },
     "start": {
         "program": [
