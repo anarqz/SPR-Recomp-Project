@@ -6,8 +6,11 @@ that native mods such as [RaidersMP](https://github.com/anarqz/RaidersMP), the o
 SPR Recomp 0.5.1 as its authors released it: see [their releases](https://github.com/Elie-0066/SPR-Recomp-Project/releases)
 for what that version brings, and thank them for it.
 
-Its version is 0.5.1.2: SPR Recomp 0.5.1 with this fork's additions. The setup and the F1 menu look for updates in this
+Its version is 0.5.1.3: SPR Recomp 0.5.1 with this fork's additions. The setup and the F1 menu look for updates in this
 fork's releases, so an install keeps the plugin API.
+
+New in 0.5.1.3: a first setup takes an install folder that already holds the `mods` folder a launcher put there.
+Infinity Launcher installs RaidersMP before it runs the setup, and 0.5.1.2's setup refused that folder at once.
 
 New in 0.5.1.2: `recomplauncher.json` asks a launcher for the `.nup` file itself, where 0.5.1.1 asked for a folder and
 the setup stopped at once.
